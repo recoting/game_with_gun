@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>枪手博弈</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>枪手博弈</h1>
+    <div class="hud">
+      <span id="round-label">第 1 回合</span>
+      <button id="sound-toggle" class="ghost">🔊 声音开</button>
+      <button id="new-game" class="ghost">新对局</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="room-bar" class="room-bar hidden">
+      <span id="room-status" class="room-status"></span>
+      <span id="room-url"></span>
+      <button id="room-copy" class="ghost">复制地址</button>
+    </div>
+
+    <section id="lobby" class="hidden">
+      <h2>房间</h2>
+      <div id="lobby-seats" class="lobby-seats"></div>
+      <div class="action-row">
+        <button id="room-start" class="primary hidden">开始对局</button>
+        <span id="lobby-hint" class="hint"></span>
+      </div>
+    </section>
+
+    <section id="players" class="players"></section>
+
+    <section id="stage" class="hidden">
+      <div id="banner" class="banner hidden"></div>
+      <h2 id="stage-title">你的出牌</h2>
+      <div id="pending-status" class="hint hidden"></div>
+      <div id="hand" class="hand"></div>
+      <div id="pickers" class="pickers hidden">
+        <div class="picker-row">
+          <span class="picker-label" id="target-label">目标</span>
+          <div id="target-picker" class="picker-buttons"></div>
+        </div>
+        <div class="picker-row">
+          <span class="picker-label" id="bullets-label">发数</span>
+          <div id="bullets-picker" class="picker-buttons"></div>
+        </div>
+        <div class="picker-row">
+          <span class="picker-label" id="redirect-label">joker 转嫁</span>
+          <div id="redirect-picker" class="picker-buttons"></div>
+        </div>
+      </div>
+      <div class="action-row">
+        <button id="submit" class="primary" disabled>出牌并揭晓</button>
+        <span id="error" class="error"></span>
+      </div>
+    </section>
+
+    <section id="reveal-wrap" class="hidden">
+      <h2>本回合揭晓</h2>
+      <div id="reveal" class="reveal"></div>
+    </section>
+
+    <section id="log-wrap" class="hidden">
+      <h2>结算记录</h2>
+      <ol id="log" class="log"></ol>
+    </section>
+  </main>
+
+  <div id="setup" class="overlay">
+    <div class="setup-card">
+      <h2>枪手博弈</h2>
+      <div class="tabs">
+        <button id="tab-local" class="tab active">本机对局</button>
+        <button id="tab-online" class="tab">联机对局</button>
+      </div>
+
+      <div id="setup-local">
+        <div class="setup-row">
+          <span class="setup-label">电脑人数</span>
+          <div class="seg" id="ai-count">
+            <button data-ai="0">0 个</button>
+            <button data-ai="1">1 个</button>
+            <button data-ai="2" class="active">2 个</button>
+          </div>
+        </div>
+        <p class="hint">电脑越少，真人越多，本机会轮流暗选（传屏玩法）。</p>
+        <button id="start-game" class="primary">开始对局</button>
+      </div>
+
+      <div id="setup-online" class="hidden">
+        <div class="online-panel">
+          <h3>开房（房主）</h3>
+          <label class="field">你的名字
+            <input id="host-name" maxlength="16" value="房主">
+          </label>
+          <div class="setup-row">
+            <span class="setup-label">座位 2</span>
+            <select id="seat1">
+              <option value="remote">远程玩家</option>
+              <option value="ai">电脑</option>
+            </select>
+          </div>
+          <div class="setup-row">
+            <span class="setup-label">座位 3</span>
+            <select id="seat2">
+              <option value="remote">远程玩家</option>
+              <option value="ai" selected>电脑</option>
+            </select>
+          </div>
+          <button id="room-create" class="primary">开房</button>
+        </div>
+        <div class="online-panel">
+          <h3>加入房间</h3>
+          <label class="field">你的名字
+            <input id="join-name" maxlength="16" placeholder="玩家">
+          </label>
+          <button id="room-join" class="primary">加入房间</button>
+          <p class="hint">先让房主开好房，再点加入。</p>
+        </div>
+        <p id="online-error" class="error"></p>
+      </div>
+    </div>
+  </div>
+
+  <div id="cover" class="overlay hidden">
+    <div class="setup-card">
+      <h2 id="cover-title">轮到 …</h2>
+      <p>请把屏幕交给这位玩家，准备好后再翻开手牌。</p>
+      <button id="cover-open" class="primary">我准备好了</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

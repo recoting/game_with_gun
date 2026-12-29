@@ -1,0 +1,693 @@
+const S = {
+  mode: null,            // 'local' | 'online' | null
+  state: null,
+  gestures: {},
+  legal: [],
+  seat: 0,
+  token: null,
+  status: null,          // online: lobby / playing / over
+  seat_types: [],
+  seat_names: [],
+  joined: [],
+  pending: [],
+  chooser: null,
+  chooser_name: null,
+  collected: [],
+  round: null,
+  sel: { gesture: null, target: null, bullets: null, redirect: null },
+  coverOpen: false,
+  aiCount: 2,
+  pollTimer: null,
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({
+    headers: { "Content-Type": "application/json" },
+  }, opts));
+  return res.json();
+}
+
+/* ---------- 音效 / BGM ---------- */
+
+const Sound = {
+  ctx: null,
+  enabled: true,
+  bgmTimer: null,
+  bgmStep: 0,
+
+  ensure() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+    }
+    if (this.ctx.state === "suspended") this.ctx.resume();
+  },
+
+  tone(freq, dur = 0.12, type = "sine", vol = 0.18, slideTo = null) {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.ctx.destination);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  },
+
+  noise(dur = 0.16, vol = 0.22) {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const n = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.value = vol;
+    const f = this.ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = 1100;
+    src.connect(f).connect(g).connect(this.ctx.destination);
+    src.start(t);
+  },
+
+  click() { this.tone(660, 0.05, "square", 0.08); },
+  select() { this.tone(520, 0.07, "triangle", 0.12); },
+  reveal() { this.tone(300, 0.22, "sine", 0.12, 620); },
+  shot() { this.noise(0.18, 0.3); this.tone(140, 0.16, "sawtooth", 0.12, 50); },
+  death() { this.tone(240, 0.35, "sawtooth", 0.14, 70); },
+  win() {
+    [523, 659, 784, 1047].forEach((f, i) =>
+      setTimeout(() => this.tone(f, 0.28, "triangle", 0.15), i * 120));
+  },
+  error() { this.tone(180, 0.16, "square", 0.1, 120); },
+
+  startBgm() {
+    if (!this.enabled || this.bgmTimer) return;
+    this.ensure();
+    const chords = [
+      [110, 164.81, 220],
+      [98, 146.83, 196],
+      [87.31, 130.81, 174.61],
+    ];
+    const playChord = () => {
+      const chord = chords[this.bgmStep % chords.length];
+      chord.forEach((f) => this.tone(f, 1.9, "sine", 0.035));
+      this.bgmStep++;
+    };
+    playChord();
+    this.bgmTimer = setInterval(playChord, 2100);
+  },
+
+  stopBgm() {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  },
+
+  toggle() {
+    this.enabled = !this.enabled;
+    if (this.enabled) {
+      this.ensure();
+      this.startBgm();
+    } else {
+      this.stopBgm();
+    }
+    $("#sound-toggle").textContent = this.enabled ? "🔊 声音开" : "🔇 声音关";
+    return this.enabled;
+  },
+};
+
+/* ---------- 会话 ---------- */
+
+function saveSession() {
+  sessionStorage.setItem("gs_session", JSON.stringify({ seat: S.seat, token: S.token }));
+}
+function loadSession() {
+  try { return JSON.parse(sessionStorage.getItem("gs_session")); } catch (e) { return null; }
+}
+function clearSession() { sessionStorage.removeItem("gs_session"); }
+
+/* ---------- 状态应用与渲染 ---------- */
+
+function apply(d, keepSel = false) {
+  if (d.error) {
+    if (d.seat === null) {
+      clearSession();
+      stopPolling();
+      S.mode = null;
+      S.state = null;
+      showSetup();
+      showError(d.error);
+      return;
+    }
+    if (d.state === undefined && d.status === undefined) {
+      showError(d.error);
+      Sound.error();
+      return;
+    }
+  }
+
+  S.mode = d.mode || S.mode;
+  S.state = d.state || null;
+  S.gestures = d.gestures || {};
+  S.legal = d.legal || [];
+  S.chooser = d.chooser;
+  S.chooser_name = d.chooser_name;
+  S.collected = d.collected || [];
+
+  if (d.mode === "online") {
+    S.status = d.status;
+    if (d.seat != null) S.seat = d.seat;
+    S.seat_types = d.seat_types || [];
+    S.seat_names = d.seat_names || [];
+    S.joined = d.joined || [];
+    S.pending = d.pending || [];
+  }
+
+  const newRound = d.state ? d.state.round : null;
+  if (!keepSel || newRound !== S.round) resetSel();
+  if (newRound != null) S.round = newRound;
+  if (!keepSel) S.coverOpen = false;
+
+  render();
+  if (d.error) showError(d.error);
+  playResultSounds();
+}
+
+function playResultSounds() {
+  if (!S.state || !S.state.last_reveal || !S.state.last_reveal.length) return;
+  Sound.reveal();
+  const hasGun = S.state.last_reveal.some((r) => r.gesture === 3);
+  if (hasGun) setTimeout(() => Sound.shot(), 160);
+  if (S.state.winner != null) setTimeout(() => Sound.win(), 500);
+}
+
+function resetSel() {
+  S.sel = { gesture: null, target: null, bullets: null, redirect: null };
+}
+
+function gestureMeta(gid) {
+  return S.gestures[gid] || { name: "?", brief: "", cost: 0, desc: "" };
+}
+
+function opponentsFor(seatIdx) {
+  return S.state.players.filter((p) => p.alive && p.idx !== seatIdx);
+}
+
+function gameOver() { return S.state && S.state.winner != null; }
+
+function render() {
+  if (S.mode === "online") {
+    renderRoomBar();
+    if (S.status === "lobby" || !S.state) {
+      $("#lobby").classList.remove("hidden");
+      hideGameSections();
+      renderLobby();
+      return;
+    }
+    $("#lobby").classList.add("hidden");
+    showGameSections();
+    renderGame();
+  } else if (S.mode === "local") {
+    $("#room-bar").classList.add("hidden");
+    $("#lobby").classList.add("hidden");
+    showGameSections();
+    renderGame();
+  }
+}
+
+function hideGameSections() {
+  ["#players", "#stage", "#reveal-wrap", "#log-wrap"].forEach((s) => $(s).classList.add("hidden"));
+}
+function showGameSections() {
+  ["#players", "#stage", "#reveal-wrap", "#log-wrap"].forEach((s) => $(s).classList.remove("hidden"));
+}
+
+function renderRoomBar() {
+  const bar = $("#room-bar");
+  bar.classList.remove("hidden");
+  const statusText = S.status === "lobby" ? "等待加入" : S.status === "playing" ? "对局进行中" : "对局结束";
+  $("#room-status").textContent = statusText;
+  $("#room-url").textContent = location.origin + "/";
+}
+
+function renderLobby() {
+  const box = $("#lobby-seats");
+  const roles = { host: "房主", remote: "远程玩家", ai: "电脑" };
+  box.innerHTML = S.seat_names.map((name, i) => {
+    const role = roles[S.seat_types[i]] || "?";
+    const waiting = S.seat_types[i] === "remote" && !S.joined[i];
+    return `
+      <div class="lobby-seat ${waiting ? "waiting" : ""}">
+        <strong>${escapeHtml(waiting ? "等待加入…" : name)}</strong>
+        <span class="seat-role">${role}</span>
+        ${S.seat === i ? "（你）" : ""}
+      </div>`;
+  }).join("");
+
+  const isHost = S.seat === 0;
+  $("#room-start").classList.toggle("hidden", !isHost);
+  $("#lobby-hint").textContent = isHost
+    ? "把上面的地址发给其他玩家，人齐后开始（空位会自动补电脑）。"
+    : "等待房主开始对局…";
+}
+
+function renderGame() {
+  $("#round-label").textContent = "第 " + S.state.round + " 回合";
+  renderPlayers();
+  renderBanner();
+  if (S.mode === "local") renderStageLocal();
+  else renderStageOnline();
+  renderReveal();
+  renderLog();
+}
+
+function renderPlayers() {
+  const box = $("#players");
+  box.innerHTML = S.state.players.map((p) => {
+    const marks = [];
+    if (p.sealed.length) marks.push("封印：" + p.sealed.map((g) => gestureMeta(g).name).join("、"));
+    if (p.photo != null) marks.push("拍照锁：" + gestureMeta(p.photo).name);
+    if (p.lures.length) marks.push("被勾引");
+    if (p.purify_mark) marks.push("净化标记");
+    let kind = "真人";
+    if (S.mode === "local") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
+    else if (S.mode === "online") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
+    return `
+      <div class="player-card ${p.alive ? "" : "dead"} ${p.idx === S.seat ? "me" : ""}">
+        <div class="player-head">
+          <span class="player-name">${escapeHtml(p.name)}${p.idx === S.seat ? "（你）" : ""}</span>
+          <span class="player-status ${p.alive ? "alive-badge" : "dead-badge"}">${p.alive ? "存活" : "出局"} · ${kind}</span>
+        </div>
+        <div class="stat-row"><span class="label">子弹</span><span>${p.bullets}${p.debt ? "（欠 " + p.debt + "）" : ""}</span></div>
+        <div class="stat-row"><span class="label">伤势</span><span class="dots">${dots(p.injury, 5)}</span><span>${p.injury}/5</span></div>
+        <div class="stat-row"><span class="label">恐惧</span><span class="dots">${dots(p.fear, 3)}</span><span>${p.fear}/3</span></div>
+        ${marks.length ? `<div class="marks">${marks.map((m) => `<span class="mark">${escapeHtml(m)}</span>`).join("")}</div>` : ""}
+      </div>`;
+  }).join("");
+}
+
+function dots(filled, total) {
+  let out = "";
+  for (let i = 0; i < total; i++) out += `<span class="${i < filled ? "on" : "off"}">●</span>`;
+  return out;
+}
+
+function renderBanner() {
+  const b = $("#banner");
+  if (S.state.winner == null) {
+    b.classList.add("hidden");
+    return;
+  }
+  b.classList.remove("hidden");
+  b.textContent = S.state.winner === "draw"
+    ? "平局：全部死亡"
+    : S.state.players[S.state.winner].name + " 获胜！";
+}
+
+function renderStageLocal() {
+  const title = $("#stage-title");
+  const cover = $("#cover");
+  $("#pending-status").classList.add("hidden");
+
+  if (gameOver()) {
+    title.textContent = "对局结束";
+    $("#hand").innerHTML = "";
+    $("#pickers").classList.add("hidden");
+    cover.classList.add("hidden");
+    renderSubmit();
+    return;
+  }
+
+  const isMySeat = S.chooser === 0;
+  const showHand = S.chooser != null && (isMySeat || S.coverOpen);
+  title.textContent = isMySeat ? "你的出牌" : `${S.chooser_name} 出牌`;
+
+  if (S.chooser != null && !isMySeat && !S.coverOpen) {
+    cover.classList.remove("hidden");
+    $("#cover-title").textContent = `轮到 ${S.chooser_name} 出牌`;
+    $("#hand").innerHTML = "";
+    $("#pickers").classList.add("hidden");
+  } else {
+    cover.classList.add("hidden");
+    if (showHand) {
+      renderHand();
+      renderPickers();
+    } else {
+      $("#hand").innerHTML = "";
+      $("#pickers").classList.add("hidden");
+    }
+  }
+  renderSubmit();
+}
+
+function renderStageOnline() {
+  const title = $("#stage-title");
+  const pending = $("#pending-status");
+
+  if (gameOver()) {
+    title.textContent = "对局结束";
+    pending.classList.add("hidden");
+    $("#hand").innerHTML = "";
+    $("#pickers").classList.add("hidden");
+    renderSubmit();
+    return;
+  }
+  if (!S.state.players[S.seat].alive) {
+    title.textContent = "你已出局，观战中";
+    pending.classList.add("hidden");
+    $("#hand").innerHTML = "";
+    $("#pickers").classList.add("hidden");
+    renderSubmit();
+    return;
+  }
+
+  title.textContent = "你的出牌";
+  pending.classList.remove("hidden");
+  const done = S.pending.map((i) => S.state.players[i].name);
+  pending.textContent = done.length
+    ? "已出牌：" + done.join("、") + "（可修改自己的牌）"
+    : "等待所有玩家出牌…";
+  renderHand();
+  renderPickers();
+  renderSubmit();
+}
+
+function renderHand() {
+  const hand = $("#hand");
+  const legalSet = new Set(S.legal.map((l) => l.gesture));
+  hand.innerHTML = "";
+  for (let gid = 1; gid <= 12; gid++) {
+    const meta = gestureMeta(gid);
+    const legal = legalSet.has(gid);
+    const btn = document.createElement("button");
+    btn.className = "card";
+    if (S.sel.gesture === gid) btn.classList.add("selected");
+    btn.disabled = !legal;
+    btn.innerHTML = `
+      <span class="num">#${gid}</span>
+      <span class="name">${escapeHtml(meta.name)}</span>
+      <span class="brief">${escapeHtml(meta.brief)}</span>
+      ${meta.cost ? `<span class="cost">${escapeHtml(String(meta.cost))} 弹</span>` : ""}`;
+    btn.title = meta.desc || "";
+    btn.onclick = () => selectGesture(gid);
+    hand.appendChild(btn);
+  }
+}
+
+function selectGesture(gid) {
+  const legal = S.legal.find((l) => l.gesture === gid);
+  if (!legal) return;
+  S.sel.gesture = gid;
+  S.sel.target = null;
+  S.sel.bullets = null;
+  S.sel.redirect = null;
+  Sound.select();
+  renderHand();
+  renderPickers();
+  renderSubmit();
+}
+
+function renderPickers() {
+  const wrap = $("#pickers");
+  const legal = S.legal.find((l) => l.gesture === S.sel.gesture);
+  wrap.classList.toggle("hidden", !S.sel.gesture);
+  $("#target-picker").innerHTML = "";
+  $("#bullets-picker").innerHTML = "";
+  $("#redirect-picker").innerHTML = "";
+  if (!legal) return;
+
+  const meIdx = S.mode === "local" ? S.chooser : S.seat;
+  if (legal.targets.length) {
+    $("#target-picker").innerHTML = opponentsFor(meIdx).map((p) =>
+      `<button class="chip ${S.sel.target === p.idx ? "selected" : ""}" onclick="pickTarget(${p.idx})">${escapeHtml(p.name)}</button>`
+    ).join("");
+  }
+  if (legal.bullets.length) {
+    $("#bullets-picker").innerHTML = legal.bullets.map((b) =>
+      `<button class="chip ${S.sel.bullets === b ? "selected" : ""}" onclick="pickBullets(${b})">${b} 发</button>`
+    ).join("");
+  }
+  if (S.sel.gesture === 10) {
+    $("#redirect-picker").innerHTML =
+      `<button class="chip ${S.sel.redirect == null ? "selected" : ""}" onclick="pickRedirect(null)">原路反弹</button>` +
+      opponentsFor(meIdx).map((p) =>
+        `<button class="chip ${S.sel.redirect === p.idx ? "selected" : ""}" onclick="pickRedirect(${p.idx})">转给 ${escapeHtml(p.name)}</button>`
+      ).join("");
+  }
+}
+
+window.pickTarget = (t) => { S.sel.target = t; Sound.click(); renderPickers(); renderSubmit(); };
+window.pickBullets = (b) => { S.sel.bullets = b; Sound.click(); renderPickers(); renderSubmit(); };
+window.pickRedirect = (r) => { S.sel.redirect = r; Sound.click(); renderPickers(); renderSubmit(); };
+
+function selectionComplete() {
+  const legal = S.legal.find((l) => l.gesture === S.sel.gesture);
+  if (!legal) return false;
+  if (legal.targets.length && S.sel.target == null) return false;
+  if (legal.bullets.length && S.sel.bullets == null) return false;
+  return true;
+}
+
+function renderSubmit() {
+  const btn = $("#submit");
+  let enabled = false;
+  if (S.mode === "local") {
+    const over = gameOver() || S.chooser == null;
+    const visible = !gameOver() && S.chooser != null && (S.chooser === 0 || S.coverOpen);
+    enabled = !over && visible && selectionComplete();
+  } else {
+    enabled = !gameOver() && S.state && S.state.players[S.seat].alive && selectionComplete();
+  }
+  btn.disabled = !enabled;
+}
+
+async function submit() {
+  if (!selectionComplete()) return;
+  let d;
+  if (S.mode === "online") {
+    d = await api("/api/room/choose", {
+      method: "POST",
+      body: JSON.stringify(Object.assign({ token: S.token }, S.sel)),
+    });
+  } else {
+    d = await api("/api/choose", { method: "POST", body: JSON.stringify(S.sel) });
+  }
+  apply(d);
+  if (!d.error && d.state) {
+    $("#log-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function renderReveal() {
+  const wrap = $("#reveal-wrap");
+  const rev = S.state.last_reveal;
+  if (!rev || !rev.length) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  $("#reveal").innerHTML = rev.map((r) => {
+    const meta = gestureMeta(r.gesture);
+    const target = r.target != null
+      ? " → " + escapeHtml(S.state.players[r.target].name)
+      : "";
+    const bullets = r.bullets != null ? `（${r.bullets} 发）` : "";
+    let badgeCls = "air", badgeText = "空气";
+    if (r.status === "valid") {
+      badgeCls = r.cancelled ? "void" : "valid";
+      badgeText = r.cancelled ? "作废" : "有效";
+    } else if (r.status === "explosion") {
+      badgeCls = "explosion";
+      badgeText = "炸膛";
+    }
+    return `
+      <div class="reveal-card">
+        <div class="rc-name">${escapeHtml(r.name)} <span class="badge ${badgeCls}">${badgeText}</span></div>
+        <div class="rc-gesture">${r.gesture == null ? "未出牌" : `#${r.gesture} ${escapeHtml(meta.name)}${bullets}`}</div>
+        <div class="rc-target">${target}</div>
+      </div>`;
+  }).join("");
+}
+
+function renderLog() {
+  const wrap = $("#log-wrap");
+  const log = S.state.last_log;
+  if (!log || !log.length) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+  $("#log").innerHTML = log.map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+}
+
+function showError(msg) {
+  const el = $("#error");
+  el.textContent = msg || "";
+  if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 4000);
+}
+
+/* ---------- 设置界面 ---------- */
+
+function showSetup() {
+  $("#setup").classList.remove("hidden");
+}
+
+function switchTab(tab) {
+  $("#tab-local").classList.toggle("active", tab === "local");
+  $("#tab-online").classList.toggle("active", tab === "online");
+  $("#setup-local").classList.toggle("hidden", tab !== "local");
+  $("#setup-online").classList.toggle("hidden", tab !== "online");
+}
+
+function setupAiCount() {
+  document.querySelectorAll("#ai-count button").forEach((btn) => {
+    btn.onclick = () => {
+      S.aiCount = Number(btn.dataset.ai);
+      document.querySelectorAll("#ai-count button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      Sound.click();
+    };
+  });
+}
+
+async function startLocal() {
+  Sound.ensure();
+  Sound.startBgm();
+  const d = await api("/api/new", {
+    method: "POST",
+    body: JSON.stringify({ ai_count: S.aiCount }),
+  });
+  if (!d.error) $("#setup").classList.add("hidden");
+  apply(d);
+}
+
+async function createRoom() {
+  Sound.ensure();
+  Sound.startBgm();
+  const body = {
+    host_name: $("#host-name").value,
+    seat1: $("#seat1").value,
+    seat2: $("#seat2").value,
+  };
+  const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
+  if (d.error) { showOnlineError(d.error); return; }
+  S.seat = d.seat;
+  S.token = d.token;
+  saveSession();
+  $("#setup").classList.add("hidden");
+  startPolling();
+  apply(d);
+}
+
+async function joinRoom() {
+  Sound.ensure();
+  Sound.startBgm();
+  const d = await api("/api/join", {
+    method: "POST",
+    body: JSON.stringify({ name: $("#join-name").value }),
+  });
+  if (d.error) { showOnlineError(d.error); return; }
+  S.seat = d.seat;
+  S.token = d.token;
+  saveSession();
+  $("#setup").classList.add("hidden");
+  startPolling();
+  apply(d);
+}
+
+async function startRoom() {
+  const d = await api("/api/room/start", {
+    method: "POST",
+    body: JSON.stringify({ token: S.token }),
+  });
+  apply(d);
+}
+
+function showOnlineError(msg) {
+  const el = $("#online-error");
+  el.textContent = msg || "";
+  if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 4000);
+}
+
+/* ---------- 轮询 ---------- */
+
+function startPolling() {
+  stopPolling();
+  S.pollTimer = setInterval(async () => {
+    if (S.mode !== "online" || !S.token) return;
+    const d = await api("/api/room/state?token=" + encodeURIComponent(S.token));
+    apply(d, true);
+  }, 1200);
+}
+
+function stopPolling() {
+  if (S.pollTimer) {
+    clearInterval(S.pollTimer);
+    S.pollTimer = null;
+  }
+}
+
+function openCover() {
+  S.coverOpen = true;
+  Sound.click();
+  renderStageLocal();
+  renderSubmit();
+}
+
+/* ---------- 初始化 ---------- */
+
+document.addEventListener("DOMContentLoaded", async () => {
+  $("#submit").onclick = submit;
+  $("#start-game").onclick = startLocal;
+  $("#room-create").onclick = createRoom;
+  $("#room-join").onclick = joinRoom;
+  $("#room-start").onclick = startRoom;
+  $("#cover-open").onclick = openCover;
+  $("#sound-toggle").onclick = () => Sound.toggle();
+  $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
+  $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
+  $("#room-copy").onclick = () => {
+    navigator.clipboard && navigator.clipboard.writeText(location.origin + "/");
+    Sound.click();
+  };
+  $("#new-game").onclick = () => {
+    stopPolling();
+    clearSession();
+    S.mode = null;
+    S.state = null;
+    showSetup();
+    Sound.click();
+  };
+  setupAiCount();
+
+  const sess = loadSession();
+  if (sess && sess.token) {
+    S.mode = "online";
+    S.seat = sess.seat;
+    S.token = sess.token;
+    $("#setup").classList.add("hidden");
+    startPolling();
+    const d = await api("/api/room/state?token=" + encodeURIComponent(S.token));
+    apply(d);
+  } else {
+    showSetup();
+  }
+});
