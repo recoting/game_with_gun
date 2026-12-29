@@ -10,6 +10,7 @@
 import json
 import os
 import secrets
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -228,6 +229,16 @@ def room_start():
     return room_payload(0)
 
 
+def room_rematch():
+    if ROOM["status"] != "over":
+        return {"error": "现在不能再来一局。"}
+    names = [s["name"] for s in ROOM["seats"]]
+    ROOM["game"] = GameState(names)
+    ROOM["status"] = "playing"
+    ROOM["pending"] = {}
+    return room_payload(0)
+
+
 def room_auto_finish(start_log, start_reveal):
     game = ROOM["game"]
     all_log = list(start_log)
@@ -358,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._room_join_http()
             elif path == "/api/room/start":
                 self._room_start_http()
+            elif path == "/api/room/rematch":
+                self._room_rematch_http()
             elif path == "/api/room/choose":
                 self._room_choose_http()
             else:
@@ -404,6 +417,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json(room_start())
 
+    def _room_rematch_http(self):
+        body = self._read_body()
+        if seat_of_token(body.get("token")) != 0:
+            self._send_json({"error": "只有房主能再来一局。"})
+            return
+        self._send_json(room_rematch())
+
     def _room_choose_http(self):
         body = self._read_body()
         seat = seat_of_token(body.get("token"))
@@ -422,15 +442,26 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(room_choose(seat, mv))
 
 
-def main(port=8765):
+def _force_utf8():
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def main(port=8765, local=False):
+    _force_utf8()
+    host = "127.0.0.1" if local else "0.0.0.0"
     while True:
         try:
-            server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            server = ThreadingHTTPServer((host, port), Handler)
             break
         except OSError:
             port += 1
     print(f"枪手博弈网页版已启动：http://127.0.0.1:{port}/")
-    print("联机时把本机 IP 发给其他玩家，端口是 %d。" % port)
+    if not local:
+        print("联机时把本机 IP 发给其他玩家，端口是 %d。" % port)
     print("按 Ctrl+C 退出。")
     try:
         server.serve_forever()
@@ -439,13 +470,18 @@ def main(port=8765):
 
 
 if __name__ == "__main__":
-    import sys
-    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+    _force_utf8()
+    args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
         print(__doc__.strip())
-        print("\n用法：python src/webui.py [端口]")
-        print("默认端口 8765，被占用会自动往后找。")
+        print("\n用法：python src/webui.py [端口] [--local]")
+        print("默认端口 8765，被占用会自动往后找；--local 只监听本机。")
         sys.exit(0)
     p = 8765
-    if len(sys.argv) > 1 and sys.argv[1].isdigit():
-        p = int(sys.argv[1])
-    main(p)
+    local = False
+    for a in args:
+        if a.isdigit():
+            p = int(a)
+        elif a == "--local":
+            local = True
+    main(p, local)

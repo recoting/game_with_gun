@@ -182,13 +182,14 @@ function apply(d, keepSel = false) {
   }
 
   const newRound = d.state ? d.state.round : null;
-  if (!keepSel || newRound !== S.round) resetSel();
+  const roundChanged = newRound != null && newRound !== S.round;
+  if (!keepSel || roundChanged) resetSel();
   if (newRound != null) S.round = newRound;
   if (!keepSel) S.coverOpen = false;
 
   render();
   if (d.error) showError(d.error);
-  playResultSounds();
+  if (roundChanged) playResultSounds();
 }
 
 function playResultSounds() {
@@ -246,6 +247,7 @@ function renderRoomBar() {
   const statusText = S.status === "lobby" ? "等待加入" : S.status === "playing" ? "对局进行中" : "对局结束";
   $("#room-status").textContent = statusText;
   $("#room-url").textContent = location.origin + "/";
+  $("#room-rematch").classList.toggle("hidden", !(S.seat === 0 && S.status === "over"));
 }
 
 function renderLobby() {
@@ -621,6 +623,14 @@ async function startRoom() {
   apply(d);
 }
 
+async function rematchRoom() {
+  const d = await api("/api/room/rematch", {
+    method: "POST",
+    body: JSON.stringify({ token: S.token }),
+  });
+  apply(d);
+}
+
 function showOnlineError(msg) {
   const el = $("#online-error");
   el.textContent = msg || "";
@@ -660,6 +670,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#room-create").onclick = createRoom;
   $("#room-join").onclick = joinRoom;
   $("#room-start").onclick = startRoom;
+  $("#room-rematch").onclick = rematchRoom;
   $("#cover-open").onclick = openCover;
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };

@@ -36,10 +36,12 @@ Windows 也可以直接双击 `启动网页版.bat`。
 ```bash
 python src/webui.py                    # 默认端口 8765
 python src/webui.py 9000               # 指定端口 9000
+python src/webui.py --local            # 只监听本机（不对外联机）
 python src/webui.py -h                 # 看用法
 ```
 
-`python src/webui.py [端口]`：不带参数默认 `8765`，带一个数字就监听那个端口。
+`python src/webui.py [端口] [--local]`：不带参数默认 `8765`；带一个数字就监听那个端口；
+加 `--local` 只监听本机，不让局域网里的其它设备连。
 
 - **服务端权威判定**：规则在房主这台机器的服务端算，其它设备只负责选牌和看结果，改客户端不影响判定。
 - 客户端每约 1.2 秒轮询一次战况；关掉页面不删对局，重开页面仍可继续（刷新会重新连入同一房间）。

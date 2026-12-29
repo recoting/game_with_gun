@@ -188,6 +188,63 @@ class SealPhotoLureJokerTests(unittest.TestCase):
         self.assertEqual(g.players[0].bullets, 0)
         self.assertEqual(g.players[1].bullets, 0)
 
+    def test_joker_redirects_clear_to_third_person(self):
+        g = state(bullets=(5, 0, 3))
+        resolve_turn(g, {0: mv(0, CLEAR, target=1), 1: mv(1, JOKER, redirect=2), 2: mv(2, BULLET)})
+        # 清空被 joker 转给丙：丙先摸 1 弹再被清空，最终为 0
+        self.assertEqual(g.players[2].bullets, 0)
+        self.assertEqual(g.players[0].bullets, 5)
+
+
+class LimitAndPriorityTests(unittest.TestCase):
+    def test_second_loan_is_air(self):
+        g = state()
+        resolve_turn(g, {0: mv(0, LOAN), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[0].bullets, 2)
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, LOAN), 2: mv(2, BULLET)})
+        # 借贷全局限 1 次，乙第二次出视为空气
+        self.assertEqual(g.players[1].bullets, 1)
+        self.assertEqual(g.players[1].debt, 0)
+
+    def test_second_clear_is_air(self):
+        g = state(bullets=(0, 0, 2))
+        resolve_turn(g, {0: mv(0, CLEAR, target=2), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        # 丙先摸弹到 3，再被清空到 0
+        self.assertEqual(g.players[2].bullets, 0)
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, CLEAR, target=2), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[2].bullets, 1)
+
+    def test_second_seal_is_air(self):
+        g = state()
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertIn(BULLET, g.players[1].sealed)
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, SEAL, target=2), 2: mv(2, BULLET)})
+        self.assertNotIn(BULLET, g.players[2].sealed)
+
+    def test_photo_without_bullet_is_air(self):
+        g = state(bullets=(0, 0, 0))
+        resolve_turn(g, {0: mv(0, PHOTO, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertIsNone(g.players[1].photo)
+        self.assertTrue(g.players[0].alive)
+
+    def test_purify_offset_has_priority_over_removal(self):
+        g = state(bullets=(0, 1, 0))
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertIn(BULLET, g.players[1].sealed)
+        # 乙身上有封印，同时本回合又被甲勾引：出净化走 ①抵消，封印不解除
+        resolve_turn(g, {0: mv(0, LURE, target=1), 1: mv(1, PURIFY), 2: mv(2, BULLET)})
+        self.assertIn(BULLET, g.players[1].sealed)
+        self.assertNotIn(0, g.players[1].lures)
+        self.assertFalse(g.players[1].purify_mark)
+
+    def test_multiple_lures_force_purify(self):
+        g = state()
+        resolve_turn(g, {0: mv(0, LURE, target=2), 1: mv(1, LURE, target=2), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[2].lures, {0, 1})
+        # 丙被两人勾引，出拳头打甲也违背勾引，视为空气
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, BULLET), 2: mv(2, PUNCH, target=0)})
+        self.assertEqual(g.players[0].injury, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
