@@ -10,6 +10,7 @@
 import json
 import os
 import secrets
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +44,7 @@ GAME = None
 SEAT_TYPES = []
 PENDING = {}
 CHOOSER = None
+SERVER_PORT = 8765
 
 # ---------- 联机房间 ----------
 ROOM = {
@@ -51,6 +53,38 @@ ROOM = {
     "game": None,
     "pending": {},
 }
+
+
+def lan_ips():
+    """探测本机的局域网 IPv4 地址（排除回环与 IPv6）。"""
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("223.5.5.5", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                ips.append(ip)
+        finally:
+            s.close()
+    except Exception:
+        pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip not in ips and not ip.startswith("127.") and ":" not in ip:
+                ips.append(ip)
+    except Exception:
+        pass
+    # 优先排私有网段（192.168 / 10 / 172.16-31），再排 100.64/10（Tailscale 类），最后其它
+    def priority(ip):
+        if (ip.startswith("192.168.") or ip.startswith("10.")
+                or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31)):
+            return 0
+        if ip.startswith("100."):
+            return 1
+        return 2
+    ips.sort(key=priority)
+    return ips
 
 
 def human_seats_local():
@@ -215,6 +249,8 @@ def room_payload(seat):
         "gestures": GESTURES,
         "legal": legal,
         "pending": sorted(ROOM["pending"].keys()),
+        "port": SERVER_PORT,
+        "lan_ips": lan_ips(),
     }
 
 
@@ -544,6 +580,7 @@ def _force_utf8():
 
 
 def main(port=8765, local=False):
+    global SERVER_PORT
     _force_utf8()
     host = "127.0.0.1" if local else "0.0.0.0"
     while True:
@@ -552,9 +589,11 @@ def main(port=8765, local=False):
             break
         except OSError:
             port += 1
+    SERVER_PORT = port
     print(f"枪手博弈网页版已启动：http://127.0.0.1:{port}/")
     if not local:
         print("联机时把本机 IP 发给其他玩家，端口是 %d。" % port)
+        print("本机局域网地址：" + ("、".join("http://%s:%d/" % (ip, port) for ip in lan_ips()) or "未检测到"))
     print("按 Ctrl+C 退出。")
     try:
         server.serve_forever()

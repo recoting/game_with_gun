@@ -18,6 +18,8 @@ const S = {
   coverOpen: false,
   aiCount: 2,
   bgm: null,
+  port: null,
+  lan_ips: [],
   pollTimer: null,
 };
 
@@ -205,6 +207,8 @@ function apply(d, keepSel = false) {
     S.seat_names = d.seat_names || [];
     S.joined = d.joined || [];
     S.pending = d.pending || [];
+    if (d.port != null) S.port = d.port;
+    if (d.lan_ips) S.lan_ips = d.lan_ips;
   }
 
   const newRound = d.state ? d.state.round : null;
@@ -272,8 +276,19 @@ function renderRoomBar() {
   bar.classList.remove("hidden");
   const statusText = S.status === "lobby" ? "等待加入" : S.status === "playing" ? "对局进行中" : "对局结束";
   $("#room-status").textContent = statusText;
-  $("#room-url").textContent = location.origin + "/";
+  $("#room-url").textContent = roomAddresses().join("  或  ");
   $("#room-rematch").classList.toggle("hidden", !(S.seat === 0 && S.status === "over"));
+}
+
+function roomAddresses() {
+  if (S.lan_ips && S.lan_ips.length && S.port) {
+    return S.lan_ips.map((ip) => "http://" + ip + ":" + S.port + "/");
+  }
+  return [location.origin + "/"];
+}
+
+function roomAddress() {
+  return roomAddresses()[0];
 }
 
 function renderLobby() {
@@ -751,7 +766,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
   $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
   $("#room-copy").onclick = () => {
-    navigator.clipboard && navigator.clipboard.writeText(location.origin + "/");
+    navigator.clipboard && navigator.clipboard.writeText(roomAddress());
     Sound.click();
   };
   $("#new-game").onclick = () => {
