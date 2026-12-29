@@ -195,6 +195,15 @@ class SealPhotoLureJokerTests(unittest.TestCase):
         self.assertEqual(g.players[2].bullets, 0)
         self.assertEqual(g.players[0].bullets, 5)
 
+    def test_joker_redirect_lure_to_self(self):
+        g = state()
+        # 甲勾引乙，乙 joker 把勾引转回甲 → 甲勾引自己
+        resolve_turn(g, {0: mv(0, LURE, target=1), 1: mv(1, JOKER, redirect=0), 2: mv(2, BULLET)})
+        self.assertIn(0, g.players[0].lures)
+        # 甲被自己勾引，只能打自己或净化；出拳头打自己 → 合法，自己受伤
+        resolve_turn(g, {0: mv(0, PUNCH, target=0), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[0].injury, 1)
+
 
 class LimitAndPriorityTests(unittest.TestCase):
     def test_second_loan_is_air(self):
@@ -214,12 +223,12 @@ class LimitAndPriorityTests(unittest.TestCase):
         resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, CLEAR, target=2), 2: mv(2, BULLET)})
         self.assertEqual(g.players[2].bullets, 1)
 
-    def test_second_seal_is_air(self):
+    def test_seal_is_reusable(self):
         g = state()
         resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertIn(BULLET, g.players[1].sealed)
         resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, SEAL, target=2), 2: mv(2, BULLET)})
-        self.assertNotIn(BULLET, g.players[2].sealed)
+        self.assertIn(BULLET, g.players[2].sealed)
 
     def test_photo_without_bullet_is_air(self):
         g = state(bullets=(0, 0, 0))
@@ -227,13 +236,13 @@ class LimitAndPriorityTests(unittest.TestCase):
         self.assertIsNone(g.players[1].photo)
         self.assertTrue(g.players[0].alive)
 
-    def test_purify_offset_has_priority_over_removal(self):
+    def test_purify_offsets_and_removes_together(self):
         g = state(bullets=(0, 1, 0))
         resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertIn(BULLET, g.players[1].sealed)
-        # 乙身上有封印，同时本回合又被甲勾引：出净化走 ①抵消，封印不解除
+        # 乙身上有封印，同时本回合又被甲勾引：出净化①抵消勾引、②解除封印，两者同时发生
         resolve_turn(g, {0: mv(0, LURE, target=1), 1: mv(1, PURIFY), 2: mv(2, BULLET)})
-        self.assertIn(BULLET, g.players[1].sealed)
+        self.assertNotIn(BULLET, g.players[1].sealed)
         self.assertNotIn(0, g.players[1].lures)
         self.assertFalse(g.players[1].purify_mark)
 

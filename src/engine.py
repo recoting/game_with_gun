@@ -136,7 +136,6 @@ class GameState:
         self.round = 1
         self.loan_used = False
         self.clear_used = False
-        self.seal_used = False
         self.winner = None
         self.last_reveal = None
         self.last_log = []
@@ -152,7 +151,6 @@ class GameState:
             "players": [p.public() for p in self.players],
             "loan_used": self.loan_used,
             "clear_used": self.clear_used,
-            "seal_used": self.seal_used,
             "last_reveal": self.last_reveal,
             "last_log": self.last_log,
         }
@@ -211,7 +209,8 @@ def classify_card(state, pid, card, alive=None):
     if g == GUN:
         if card.bullets not in (1, 2, 5):
             return "air", "枪发数非法"
-        if not _valid_target(state, pid, card.target, alive):
+        self_ok = (card.target == pid and pid in p.lures)
+        if not (self_ok or _valid_target(state, pid, card.target, alive)):
             return "air", "枪没有合法目标"
         if not _gun_affordable(p, card.bullets):
             return "explosion", "子弹不足仍出枪"
@@ -232,12 +231,11 @@ def classify_card(state, pid, card, alive=None):
         return "valid", ""
 
     if g in (INTIMIDATE, CLEAR, PUNCH, SEAL):
-        if not _valid_target(state, pid, card.target, alive):
+        self_ok = (g == PUNCH and card.target == pid and pid in p.lures)
+        if not (self_ok or _valid_target(state, pid, card.target, alive)):
             return "air", "没有合法目标"
         if g == CLEAR and state.clear_used:
             return "air", "清空全局限 1 次"
-        if g == SEAL and state.seal_used:
-            return "air", "封印全局限 1 次"
         return "valid", ""
 
     if g == LOAN:
@@ -442,8 +440,6 @@ def resolve_turn(state, moves):
                     state.loan_used = True
                 elif c.gesture == CLEAR:
                     state.clear_used = True
-                elif c.gesture == SEAL:
-                    state.seal_used = True
             recs.append(rec)
 
     # 阶段③：净化（瞌睡者恒为③累计）
@@ -464,7 +460,8 @@ def resolve_turn(state, moves):
             for op in hit:
                 op.cancelled = True
             log.append(f"【{p.name}】净化·抵消：本回合针对他的状态操作全部无效。")
-        elif p.sealed or p.photo is not None or p.lures:
+        had_marks = bool(p.sealed or p.photo is not None or p.lures)
+        if had_marks:
             marks = []
             if p.sealed:
                 marks.append("封印")
@@ -476,7 +473,7 @@ def resolve_turn(state, moves):
             p.photo = None
             p.lures.clear()
             log.append(f"【{p.name}】净化·解除：解除 {'、'.join(marks)}。")
-        else:
+        if not hit and not had_marks:
             if not p.purify_mark:
                 p.purify_mark = True
                 log.append(f"【{p.name}】净化·累计：获得 1 层净化标记。")
