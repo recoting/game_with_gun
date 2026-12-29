@@ -440,6 +440,11 @@ def main(port=8765):
 
 if __name__ == "__main__":
     import sys
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        print("\n用法：python src/webui.py [端口]")
+        print("默认端口 8765，被占用会自动往后找。")
+        sys.exit(0)
     p = 8765
     if len(sys.argv) > 1 and sys.argv[1].isdigit():
         p = int(sys.argv[1])
