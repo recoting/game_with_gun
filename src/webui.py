@@ -15,13 +15,26 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from engine import GameState, Move, resolve_turn, classify_move, legal_summary
+from engine import (GameState, Move, resolve_turn, classify_move, legal_summary,
+                    MIN_PLAYERS, MAX_PLAYERS)
 from bots import bot_choose
 from gestures import GESTURES
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
+BGM_DIR = os.path.join(WEB, "bgm")
+BGM_CONFIG_PATH = os.path.join(BGM_DIR, "config.json")
+AUDIO_EXTS = {".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".webm"}
+CTYPE_BY_EXT = {
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+}
 
 LOCK = threading.Lock()
 
@@ -51,17 +64,18 @@ def first_alive_human_local():
     return None
 
 
-def new_local_room(ai_count):
+def new_local_room(ai_count, total):
     global GAME, SEAT_TYPES, PENDING, CHOOSER
-    ai_count = max(0, min(2, int(ai_count)))
+    total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
+    ai_count = max(0, min(total - 1, int(ai_count)))
     names = ["你"]
     types = ["human"]
-    for i in (1, 2):
+    for i in range(1, total):
         if i <= ai_count:
-            names.append("电脑甲" if i == 1 else "电脑乙")
+            names.append(f"电脑{i}")
             types.append("ai")
         else:
-            names.append("玩家2" if i == 1 else "玩家3")
+            names.append(f"玩家{i}")
             types.append("human")
     GAME = GameState(names)
     SEAT_TYPES = types
@@ -96,7 +110,7 @@ def local_auto_finish(start_log, start_reveal):
         if guard > 100:
             break
         moves = {}
-        for idx in range(3):
+        for idx in range(len(SEAT_TYPES)):
             if SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive:
                 bm = bot_choose(GAME, idx)
                 if bm is not None:
@@ -125,12 +139,12 @@ def local_choose(seat, mv):
     PENDING[seat] = mv
 
     next_human = None
-    for i in range(seat + 1, 3):
+    for i in range(seat + 1, len(SEAT_TYPES)):
         if SEAT_TYPES[i] == "human" and GAME.players[i].alive:
             next_human = i
             break
     if next_human is None:
-        for idx in range(3):
+        for idx in range(len(SEAT_TYPES)):
             if SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive:
                 bm = bot_choose(GAME, idx)
                 if bm is not None:
@@ -156,16 +170,17 @@ def _seat_dict(typ, name):
     return {"type": "remote", "name": "等待加入", "token": None, "joined": False}
 
 
-def room_create(host_name, seat1, seat2):
+def room_create(host_name, total, seat_specs):
     ROOM["status"] = "lobby"
     ROOM["game"] = None
     ROOM["pending"] = {}
     seats = [_seat_dict("host", host_name)]
-    for i, typ in enumerate((seat1, seat2)):
+    for i, typ in enumerate(seat_specs):
+        seat_index = i + 1
         if typ == "remote":
             seats.append(_seat_dict("remote", None))
         else:
-            seats.append(_seat_dict("ai", "电脑甲" if i == 0 else "电脑乙"))
+            seats.append(_seat_dict("ai", f"电脑{seat_index}"))
     ROOM["seats"] = seats
 
 
@@ -186,7 +201,8 @@ def room_payload(seat):
     game = ROOM["game"]
     legal = []
     if (ROOM["status"] == "playing" and game is not None
-            and game.winner is None and 0 <= seat < 3 and game.players[seat].alive):
+            and game.winner is None and 0 <= seat < len(ROOM["seats"])
+            and game.players[seat].alive):
         legal = legal_summary(game, seat)
     return {
         "mode": "online",
@@ -220,7 +236,7 @@ def room_start():
     for i, s in enumerate(ROOM["seats"]):
         if s["type"] == "remote" and not s["joined"]:
             s["type"] = "ai"
-            s["name"] = "电脑甲" if i == 1 else "电脑乙"
+            s["name"] = f"电脑{i}"
             s["joined"] = True
     names = [s["name"] for s in ROOM["seats"]]
     ROOM["game"] = GameState(names)
@@ -295,6 +311,35 @@ def room_choose(seat, mv):
     return room_payload(seat)
 
 
+# ---------- BGM ----------
+
+def _load_bgm_config():
+    if os.path.isfile(BGM_CONFIG_PATH):
+        try:
+            with open(BGM_CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if isinstance(cfg, dict):
+                return cfg
+        except Exception:
+            pass
+    return {"file": "", "volume": 0.5}
+
+
+def _save_bgm_config(cfg):
+    os.makedirs(BGM_DIR, exist_ok=True)
+    with open(BGM_CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def bgm_payload():
+    cfg = _load_bgm_config()
+    fname = os.path.basename((cfg.get("file") or "").strip())
+    file_url = None
+    if fname and os.path.isfile(os.path.join(BGM_DIR, fname)):
+        file_url = "/bgm/" + fname
+    return {"file": fname, "file_url": file_url, "volume": cfg.get("volume", 0.5)}
+
+
 # ---------- HTTP ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -316,6 +361,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         with open(full, "r", encoding="utf-8") as f:
             data = f.read().encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_binary(self, data, ctype):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -351,6 +403,10 @@ class Handler(BaseHTTPRequestHandler):
                                      "mode": "online", "status": ROOM["status"], "seat": None})
                 else:
                     self._send_json(room_payload(seat))
+        elif path == "/api/bgm":
+            self._send_json(bgm_payload())
+        elif path.startswith("/bgm/"):
+            self._bgm_file_http(path)
         else:
             self._send_json({"error": "not found"}, 404)
 
@@ -359,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if path == "/api/new":
                 body = self._read_body()
-                new_local_room(body.get("ai_count", 2))
+                new_local_room(body.get("ai_count", 2), body.get("total", 3))
                 self._send_json(local_payload())
             elif path == "/api/choose":
                 self._local_choose_http()
@@ -373,8 +429,41 @@ class Handler(BaseHTTPRequestHandler):
                 self._room_rematch_http()
             elif path == "/api/room/choose":
                 self._room_choose_http()
+            elif path == "/api/bgm/upload":
+                self._bgm_upload_http()
             else:
                 self._send_json({"error": "not found"}, 404)
+
+    def _bgm_file_http(self, path):
+        name = os.path.basename(path[len("/bgm/"):])
+        full = os.path.join(BGM_DIR, name)
+        if not name or not os.path.isfile(full):
+            self._send_json({"error": "not found"}, 404)
+            return
+        with open(full, "rb") as f:
+            data = f.read()
+        ext = os.path.splitext(name)[1].lower()
+        self._send_binary(data, CTYPE_BY_EXT.get(ext, "application/octet-stream"))
+
+    def _bgm_upload_http(self):
+        qs = parse_qs(urlparse(self.path).query)
+        fname = os.path.basename((qs.get("filename", [""])[0] or "").strip())
+        ext = os.path.splitext(fname)[1].lower()
+        if not fname or ext not in AUDIO_EXTS:
+            self._send_json({"error": "只支持 mp3 / ogg / wav / m4a / aac / flac / webm 音频文件。"})
+            return
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            self._send_json({"error": "没有收到文件内容。"})
+            return
+        data = self.rfile.read(n)
+        os.makedirs(BGM_DIR, exist_ok=True)
+        with open(os.path.join(BGM_DIR, fname), "wb") as f:
+            f.write(data)
+        cfg = _load_bgm_config()
+        cfg["file"] = fname
+        _save_bgm_config(cfg)
+        self._send_json(bgm_payload())
 
     def _to_int(self, v):
         return None if v is None else int(v)
@@ -397,10 +486,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _room_create_http(self):
         body = self._read_body()
-        seat1 = "remote" if body.get("seat1") == "remote" else "ai"
-        seat2 = "remote" if body.get("seat2") == "remote" else "ai"
+        total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(body.get("total", 3))))
+        specs = body.get("seats") or []
+        seat_specs = []
+        for i in range(total - 1):
+            raw = specs[i] if i < len(specs) else "ai"
+            seat_specs.append("remote" if raw == "remote" else "ai")
         host_name = (body.get("host_name") or "房主").strip()[:16] or "房主"
-        room_create(host_name, seat1, seat2)
+        room_create(host_name, total, seat_specs)
         self._send_json({"seat": 0, "token": ROOM["seats"][0]["token"], **room_payload(0)})
 
     def _room_join_http(self):

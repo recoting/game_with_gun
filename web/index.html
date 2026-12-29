@@ -81,12 +81,12 @@
 
       <div id="setup-local">
         <div class="setup-row">
+          <span class="setup-label">总人数</span>
+          <input id="local-total" type="number" min="2" max="8" value="3">
+        </div>
+        <div class="setup-row">
           <span class="setup-label">电脑人数</span>
-          <div class="seg" id="ai-count">
-            <button data-ai="0">0 个</button>
-            <button data-ai="1">1 个</button>
-            <button data-ai="2" class="active">2 个</button>
-          </div>
+          <input id="local-ai" type="number" min="0" max="7" value="2">
         </div>
         <p class="hint">电脑越少，真人越多，本机会轮流暗选（传屏玩法）。</p>
         <button id="start-game" class="primary">开始对局</button>
@@ -99,19 +99,10 @@
             <input id="host-name" maxlength="16" value="房主">
           </label>
           <div class="setup-row">
-            <span class="setup-label">座位 2</span>
-            <select id="seat1">
-              <option value="remote">远程玩家</option>
-              <option value="ai">电脑</option>
-            </select>
+            <span class="setup-label">总人数</span>
+            <input id="online-total" type="number" min="2" max="8" value="3">
           </div>
-          <div class="setup-row">
-            <span class="setup-label">座位 3</span>
-            <select id="seat2">
-              <option value="remote">远程玩家</option>
-              <option value="ai" selected>电脑</option>
-            </select>
-          </div>
+          <div id="seat-config"></div>
           <button id="room-create" class="primary">开房</button>
         </div>
         <div class="online-panel">
@@ -123,6 +114,15 @@
           <p class="hint">先让房主开好房，再点加入。</p>
         </div>
         <p id="online-error" class="error"></p>
+      </div>
+
+      <div class="online-panel" id="bgm-panel">
+        <h3>背景音乐（可选上传自己的 BGM）</h3>
+        <label class="field">音频文件（mp3 / ogg / wav / m4a 等）
+          <input id="bgm-file" type="file" accept="audio/*">
+        </label>
+        <button id="bgm-upload" class="primary">上传 BGM</button>
+        <p class="hint" id="bgm-status"></p>
       </div>
     </div>
   </div>

@@ -15,6 +15,8 @@ from gestures import (
 INJURY_DEATH = 5
 FEAR_DEATH = 3
 MAX_ROUNDS = 200
+MIN_PLAYERS = 2
+MAX_PLAYERS = 8
 
 
 class Player:
@@ -72,8 +74,8 @@ class Move:
 
 class GameState:
     def __init__(self, names):
-        if len(names) != 3:
-            raise ValueError("枪手博弈固定为三人对局")
+        if not (MIN_PLAYERS <= len(names) <= MAX_PLAYERS):
+            raise ValueError(f"玩家人数需在 {MIN_PLAYERS}-{MAX_PLAYERS} 之间")
         self.players = [Player(i, n) for i, n in enumerate(names)]
         self.round = 1
         self.loan_used = False

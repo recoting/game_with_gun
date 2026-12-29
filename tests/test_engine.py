@@ -246,5 +246,26 @@ class LimitAndPriorityTests(unittest.TestCase):
         self.assertEqual(g.players[0].injury, 0)
 
 
+class NPlayerTests(unittest.TestCase):
+    def test_two_player_gun_wins(self):
+        g = GameState(["甲", "乙"])
+        g.players[0].bullets = 1
+        resolve_turn(g, {0: mv(0, GUN, target=1, bullets=1), 1: mv(1, BULLET)})
+        self.assertFalse(g.players[1].alive)
+        self.assertEqual(g.winner, 0)
+
+    def test_four_player_multi_aim_kills_even_with_shield(self):
+        g = GameState(["甲", "乙", "丙", "丁"])
+        g.players[0].bullets = 1
+        g.players[1].bullets = 1
+        resolve_turn(g, {
+            0: mv(0, GUN, target=3, bullets=1),
+            1: mv(1, GUN, target=3, bullets=1),
+            2: mv(2, BULLET),
+            3: mv(3, SHIELD),
+        })
+        self.assertFalse(g.players[3].alive)
+
+
 if __name__ == "__main__":
     unittest.main()

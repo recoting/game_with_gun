@@ -286,6 +286,8 @@ input, select {
   width: 100%;
 }
 select { width: 140px; }
+.setup-row input { width: 110px; }
+.setup-row select { width: 150px; }
 .online-panel .primary { width: 100%; margin-top: 4px; }
 
 .room-bar {

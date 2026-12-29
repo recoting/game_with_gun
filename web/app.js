@@ -17,10 +17,12 @@ const S = {
   sel: { gesture: null, target: null, bullets: null, redirect: null },
   coverOpen: false,
   aiCount: 2,
+  bgm: null,
   pollTimer: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
+let bgmAudio = null;
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
@@ -98,7 +100,23 @@ const Sound = {
   error() { this.tone(180, 0.16, "square", 0.1, 120); },
 
   startBgm() {
-    if (!this.enabled || this.bgmTimer) return;
+    if (!this.enabled) return;
+    this.ensure();
+    if (S.bgm && S.bgm.file_url) {
+      this.stopSynth();
+      if (!bgmAudio) {
+        bgmAudio = new Audio(S.bgm.file_url);
+        bgmAudio.loop = true;
+        bgmAudio.volume = (S.bgm.volume != null ? S.bgm.volume : 0.5);
+      }
+      bgmAudio.play().catch(() => {});
+      return;
+    }
+    this.startSynth();
+  },
+
+  startSynth() {
+    if (this.bgmTimer) return;
     this.ensure();
     const chords = [
       [110, 164.81, 220],
@@ -115,6 +133,14 @@ const Sound = {
   },
 
   stopBgm() {
+    this.stopSynth();
+    if (bgmAudio) {
+      bgmAudio.pause();
+      bgmAudio = null;
+    }
+  },
+
+  stopSynth() {
     if (this.bgmTimer) {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
@@ -559,23 +585,36 @@ function switchTab(tab) {
   $("#setup-online").classList.toggle("hidden", tab !== "online");
 }
 
-function setupAiCount() {
-  document.querySelectorAll("#ai-count button").forEach((btn) => {
-    btn.onclick = () => {
-      S.aiCount = Number(btn.dataset.ai);
-      document.querySelectorAll("#ai-count button").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      Sound.click();
-    };
-  });
+function clampInt(v, lo, hi) {
+  let n = parseInt(v, 10);
+  if (isNaN(n)) n = lo;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function renderSeatConfig(total) {
+  const box = $("#seat-config");
+  box.innerHTML = "";
+  for (let i = 1; i < total; i++) {
+    const row = document.createElement("div");
+    row.className = "setup-row";
+    row.innerHTML = `
+      <span class="setup-label">座位 ${i + 1}</span>
+      <select id="seat-type-${i}">
+        <option value="ai">电脑</option>
+        <option value="remote">远程玩家</option>
+      </select>`;
+    box.appendChild(row);
+  }
 }
 
 async function startLocal() {
+  const total = clampInt($("#local-total").value, 2, 8);
+  const ai = clampInt($("#local-ai").value, 0, total - 1);
   Sound.ensure();
   Sound.startBgm();
   const d = await api("/api/new", {
     method: "POST",
-    body: JSON.stringify({ ai_count: S.aiCount }),
+    body: JSON.stringify({ total, ai_count: ai }),
   });
   if (!d.error) $("#setup").classList.add("hidden");
   apply(d);
@@ -584,10 +623,16 @@ async function startLocal() {
 async function createRoom() {
   Sound.ensure();
   Sound.startBgm();
+  const total = clampInt($("#online-total").value, 2, 8);
+  const seats = [];
+  for (let i = 1; i < total; i++) {
+    const sel = document.getElementById("seat-type-" + i);
+    seats.push(sel ? sel.value : "ai");
+  }
   const body = {
     host_name: $("#host-name").value,
-    seat1: $("#seat1").value,
-    seat2: $("#seat2").value,
+    total,
+    seats,
   };
   const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
   if (d.error) { showOnlineError(d.error); return; }
@@ -635,6 +680,36 @@ function showOnlineError(msg) {
   const el = $("#online-error");
   el.textContent = msg || "";
   if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 4000);
+}
+
+async function fetchBgm() {
+  S.bgm = await api("/api/bgm");
+  $("#bgm-status").textContent = S.bgm.file_url
+    ? "当前 BGM：" + S.bgm.file
+    : "未上传 BGM，使用内置合成音乐。";
+}
+
+async function uploadBgm() {
+  const input = $("#bgm-file");
+  const f = input.files && input.files[0];
+  if (!f) {
+    $("#bgm-status").textContent = "请先选择音频文件。";
+    return;
+  }
+  const res = await fetch("/api/bgm/upload?filename=" + encodeURIComponent(f.name), {
+    method: "POST",
+    body: f,
+  });
+  const d = await res.json();
+  if (d.error) {
+    $("#bgm-status").textContent = d.error;
+    return;
+  }
+  S.bgm = d;
+  $("#bgm-status").textContent = "已上传 BGM：" + d.file;
+  if (bgmAudio) { bgmAudio.pause(); bgmAudio = null; }
+  Sound.ensure();
+  Sound.startBgm();
 }
 
 /* ---------- 轮询 ---------- */
@@ -687,7 +762,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     showSetup();
     Sound.click();
   };
-  setupAiCount();
+  $("#local-total").onchange = () => {
+    const total = clampInt($("#local-total").value, 2, 8);
+    $("#local-ai").max = total - 1;
+  };
+  $("#local-ai").max = 7;
+  $("#online-total").onchange = () => renderSeatConfig(clampInt($("#online-total").value, 2, 8));
+  $("#bgm-upload").onclick = uploadBgm;
+  renderSeatConfig(3);
+  fetchBgm();
 
   const sess = loadSession();
   if (sess && sess.token) {
