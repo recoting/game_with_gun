@@ -56,6 +56,8 @@
       </div>
       <div class="action-row">
         <button id="submit" class="primary" disabled>出牌并揭晓</button>
+        <button id="add-second" class="ghost hidden">再选一张</button>
+        <button id="cancel-second" class="ghost hidden">取消第二张</button>
         <span id="error" class="error"></span>
       </div>
     </section>
@@ -81,6 +83,13 @@
 
       <div id="setup-local">
         <div class="setup-row">
+          <span class="setup-label">模式</span>
+          <select id="local-mode">
+            <option value="basic">基本模式</option>
+            <option value="occupation">职业模式</option>
+          </select>
+        </div>
+        <div class="setup-row">
           <span class="setup-label">总人数</span>
           <input id="local-total" type="number" min="2" max="8" value="3">
         </div>
@@ -88,6 +97,7 @@
           <span class="setup-label">电脑人数</span>
           <input id="local-ai" type="number" min="0" max="7" value="2">
         </div>
+        <div id="local-jobs" class="hidden"></div>
         <p class="hint">电脑越少，真人越多，本机会轮流暗选（传屏玩法）。</p>
         <button id="start-game" class="primary">开始对局</button>
       </div>
@@ -99,10 +109,18 @@
             <input id="host-name" maxlength="16" value="房主">
           </label>
           <div class="setup-row">
+            <span class="setup-label">模式</span>
+            <select id="online-mode">
+              <option value="basic">基本模式</option>
+              <option value="occupation">职业模式</option>
+            </select>
+          </div>
+          <div class="setup-row">
             <span class="setup-label">总人数</span>
             <input id="online-total" type="number" min="2" max="8" value="3">
           </div>
           <div id="seat-config"></div>
+          <div id="online-jobs" class="hidden"></div>
           <button id="room-create" class="primary">开房</button>
         </div>
         <div class="online-panel">

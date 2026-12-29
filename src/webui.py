@@ -16,8 +16,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote, unquote
 
-from engine import (GameState, Move, resolve_turn, classify_move, legal_summary,
-                    MIN_PLAYERS, MAX_PLAYERS)
+from engine import (GameState, Move, Card, resolve_turn, classify_move, legal_summary,
+                    MIN_PLAYERS, MAX_PLAYERS, JOB_NONE, JOB_NAMES)
 from bots import bot_choose
 from gestures import GESTURES
 
@@ -45,6 +45,8 @@ SEAT_TYPES = []
 PENDING = {}
 CHOOSER = None
 SERVER_PORT = 8765
+LOCAL_MODE = "basic"
+LOCAL_JOBS = []
 
 # ---------- 联机房间 ----------
 ROOM = {
@@ -52,6 +54,8 @@ ROOM = {
     "seats": [],      # 每个座位：type / name / token / joined
     "game": None,
     "pending": {},
+    "mode": "basic",
+    "jobs": [],
 }
 
 
@@ -98,10 +102,13 @@ def first_alive_human_local():
     return None
 
 
-def new_local_room(ai_count, total):
-    global GAME, SEAT_TYPES, PENDING, CHOOSER
+def new_local_room(ai_count, total, mode="basic", jobs=None):
+    global GAME, SEAT_TYPES, PENDING, CHOOSER, LOCAL_MODE, LOCAL_JOBS
     total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
     ai_count = max(0, min(total - 1, int(ai_count)))
+    if jobs is None:
+        jobs = [JOB_NONE] * total
+    jobs = [int(j) for j in jobs[:total]] + [JOB_NONE] * (total - len(jobs))
     names = ["你"]
     types = ["human"]
     for i in range(1, total):
@@ -111,19 +118,30 @@ def new_local_room(ai_count, total):
         else:
             names.append(f"玩家{i}")
             types.append("human")
-    GAME = GameState(names)
+    GAME = GameState(names, jobs=jobs, mode=mode)
     SEAT_TYPES = types
+    LOCAL_MODE = mode
+    LOCAL_JOBS = jobs
     PENDING = {}
     CHOOSER = first_alive_human_local()
 
 
+def _legal_for(state, seat):
+    if state is None or state.winner is not None or not state.players[seat].alive:
+        return [], {"job": JOB_NONE, "job_name": "无", "dual_gun": False, "single_hand": []}
+    ls = legal_summary(state, seat)
+    return ls["legal"], {"job": ls["job"], "job_name": ls["job_name"],
+                         "dual_gun": ls["dual_gun"], "single_hand": ls["single_hand"]}
+
+
 def local_payload():
-    legal = []
-    if (GAME is not None and GAME.winner is None
-            and CHOOSER is not None and GAME.players[CHOOSER].alive):
-        legal = legal_summary(GAME, CHOOSER)
+    legal, job_info = [], {"job": JOB_NONE, "job_name": "无", "dual_gun": False, "single_hand": []}
+    if GAME is not None and CHOOSER is not None:
+        legal, job_info = _legal_for(GAME, CHOOSER)
     return {
         "mode": "local",
+        "game_mode": LOCAL_MODE,
+        "jobs": LOCAL_JOBS,
         "state": GAME.to_dict() if GAME is not None else None,
         "gestures": GESTURES,
         "seat_types": SEAT_TYPES,
@@ -131,6 +149,7 @@ def local_payload():
         "chooser_name": GAME.players[CHOOSER].name if CHOOSER is not None else None,
         "collected": sorted(PENDING.keys()),
         "legal": legal,
+        "job": job_info,
     }
 
 
@@ -204,10 +223,14 @@ def _seat_dict(typ, name):
     return {"type": "remote", "name": "等待加入", "token": None, "joined": False}
 
 
-def room_create(host_name, total, seat_specs):
+def room_create(host_name, total, seat_specs, mode="basic", jobs=None):
     ROOM["status"] = "lobby"
     ROOM["game"] = None
     ROOM["pending"] = {}
+    if jobs is None:
+        jobs = [JOB_NONE] * total
+    ROOM["mode"] = mode
+    ROOM["jobs"] = [int(j) for j in jobs[:total]] + [JOB_NONE] * (total - len(jobs))
     seats = [_seat_dict("host", host_name)]
     for i, typ in enumerate(seat_specs):
         seat_index = i + 1
@@ -233,14 +256,14 @@ def human_seats_online():
 
 def room_payload(seat):
     game = ROOM["game"]
-    legal = []
-    if (ROOM["status"] == "playing" and game is not None
-            and game.winner is None and 0 <= seat < len(ROOM["seats"])
-            and game.players[seat].alive):
-        legal = legal_summary(game, seat)
+    legal, job_info = [], {"job": JOB_NONE, "job_name": "无", "dual_gun": False, "single_hand": []}
+    if (ROOM["status"] == "playing" and game is not None and 0 <= seat < len(ROOM["seats"])):
+        legal, job_info = _legal_for(game, seat)
     return {
         "mode": "online",
         "status": ROOM["status"],
+        "game_mode": ROOM["mode"],
+        "jobs": ROOM["jobs"],
         "seat": seat,
         "seat_types": [s["type"] for s in ROOM["seats"]],
         "seat_names": [s["name"] for s in ROOM["seats"]],
@@ -248,6 +271,7 @@ def room_payload(seat):
         "state": game.to_dict() if game is not None else None,
         "gestures": GESTURES,
         "legal": legal,
+        "job": job_info,
         "pending": sorted(ROOM["pending"].keys()),
         "port": SERVER_PORT,
         "lan_ips": lan_ips(),
@@ -275,7 +299,7 @@ def room_start():
             s["name"] = f"电脑{i}"
             s["joined"] = True
     names = [s["name"] for s in ROOM["seats"]]
-    ROOM["game"] = GameState(names)
+    ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     return room_payload(0)
@@ -285,7 +309,7 @@ def room_rematch():
     if ROOM["status"] != "over":
         return {"error": "现在不能再来一局。"}
     names = [s["name"] for s in ROOM["seats"]]
-    ROOM["game"] = GameState(names)
+    ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     return room_payload(0)
@@ -451,7 +475,9 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if path == "/api/new":
                 body = self._read_body()
-                new_local_room(body.get("ai_count", 2), body.get("total", 3))
+                new_local_room(body.get("ai_count", 2), body.get("total", 3),
+                               mode=body.get("mode", "basic"),
+                               jobs=body.get("jobs"))
                 self._send_json(local_payload())
             elif path == "/api/choose":
                 self._local_choose_http()
@@ -504,20 +530,28 @@ class Handler(BaseHTTPRequestHandler):
     def _to_int(self, v):
         return None if v is None else int(v)
 
+    def _build_move(self, seat, body):
+        cards = body.get("cards")
+        if cards is not None:
+            return Move(seat, cards=cards)
+        try:
+            gesture = int(body.get("gesture"))
+        except (TypeError, ValueError):
+            return None
+        return Move(seat, gesture,
+                    target=self._to_int(body.get("target")),
+                    bullets=self._to_int(body.get("bullets")),
+                    redirect=self._to_int(body.get("redirect")))
+
     def _local_choose_http(self):
         if CHOOSER is None:
             self._send_json({"error": "现在没人需要出牌。"})
             return
         body = self._read_body()
-        try:
-            gesture = int(body.get("gesture"))
-        except (TypeError, ValueError):
+        mv = self._build_move(CHOOSER, body)
+        if mv is None:
             self._send_json({"error": "请先选择一张手势。"})
             return
-        mv = Move(CHOOSER, gesture,
-                  target=self._to_int(body.get("target")),
-                  bullets=self._to_int(body.get("bullets")),
-                  redirect=self._to_int(body.get("redirect")))
         self._send_json(local_choose(CHOOSER, mv))
 
     def _room_create_http(self):
@@ -529,7 +563,9 @@ class Handler(BaseHTTPRequestHandler):
             raw = specs[i] if i < len(specs) else "ai"
             seat_specs.append("remote" if raw == "remote" else "ai")
         host_name = (body.get("host_name") or "房主").strip()[:16] or "房主"
-        room_create(host_name, total, seat_specs)
+        mode = "occupation" if body.get("mode") == "occupation" else "basic"
+        jobs = body.get("jobs") or [JOB_NONE] * total
+        room_create(host_name, total, seat_specs, mode=mode, jobs=jobs)
         self._send_json({"seat": 0, "token": ROOM["seats"][0]["token"], **room_payload(0)})
 
     def _room_join_http(self):
@@ -559,15 +595,10 @@ class Handler(BaseHTTPRequestHandler):
         if seat is None:
             self._send_json({"error": "会话无效，请重新加入。"})
             return
-        try:
-            gesture = int(body.get("gesture"))
-        except (TypeError, ValueError):
+        mv = self._build_move(seat, body)
+        if mv is None:
             self._send_json({"error": "请先选择一张手势。"})
             return
-        mv = Move(seat, gesture,
-                  target=self._to_int(body.get("target")),
-                  bullets=self._to_int(body.get("bullets")),
-                  redirect=self._to_int(body.get("redirect")))
         self._send_json(room_choose(seat, mv))
 
 

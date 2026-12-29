@@ -23,20 +23,21 @@ def bot_choose(state, pid, rng=None):
 
     scored = []
     for mv in moves:
-        g = mv.gesture
+        c = mv.cards[0]
+        g = c.gesture
         if g == BULLET:
             w = 34 if p.bullets == 0 else 14
         elif g == LOAN:
             w = 55
         elif g == GUN:
             w = 42 if p.bullets >= 2 else 24
-            w += (mv.bullets - 1) * 10   # 子弹够时更倾向打 2 发 / 5 发
+            w += (c.bullets - 1) * 10   # 子弹够时更倾向打 2 发 / 5 发
         elif g == SHIELD:
             w = 17
         elif g == PUNCH:
             w = 20
         elif g == CLEAR:
-            w = 18 if state.players[mv.target].bullets > 0 else 3
+            w = 18 if state.players[c.target].bullets > 0 else 3
         elif g == LURE:
             w = 14
         elif g == SEAL:

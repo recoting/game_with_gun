@@ -20,11 +20,14 @@ const S = {
   bgm: null,
   port: null,
   lan_ips: [],
+  job: null,
+  pendingCards: [],
   pollTimer: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
 let bgmAudio = null;
+const JOBS = { 0: "无", 1: "胆小鬼", 2: "猎人", 3: "双枪", 4: "育种者", 5: "贪婪", 6: "瞌睡者", 7: "傲慢" };
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
@@ -203,6 +206,7 @@ function apply(d, keepSel = false) {
   S.chooser = d.chooser;
   S.chooser_name = d.chooser_name;
   S.collected = d.collected || [];
+  if (d.job != null) S.job = d.job;
 
   if (d.mode === "online") {
     S.status = d.status;
@@ -218,6 +222,7 @@ function apply(d, keepSel = false) {
   const newRound = d.state ? d.state.round : null;
   const roundChanged = newRound != null && newRound !== S.round;
   if (!keepSel || roundChanged) resetSel();
+  if (roundChanged) S.pendingCards = [];
   if (newRound != null) S.round = newRound;
   if (!keepSel) S.coverOpen = false;
 
@@ -340,7 +345,9 @@ function renderPlayers() {
     return `
       <div class="player-card ${p.alive ? "" : "dead"} ${p.idx === S.seat ? "me" : ""}">
         <div class="player-head">
-          <span class="player-name">${escapeHtml(p.name)}${p.idx === S.seat ? "（你）" : ""}</span>
+          <span class="player-name">${escapeHtml(p.name)}${p.idx === S.seat ? "（你）" : ""}
+            ${p.job_name && p.job_name !== "无" ? `<span class="mark">${escapeHtml(p.job_name)}</span>` : ""}
+          </span>
           <span class="player-status ${p.alive ? "alive-badge" : "dead-badge"}">${p.alive ? "存活" : "出局"} · ${kind}</span>
         </div>
         <div class="stat-row"><span class="label">子弹</span><span>${p.bullets}${p.debt ? "（欠 " + p.debt + "）" : ""}</span></div>
@@ -513,8 +520,16 @@ function selectionComplete() {
   return true;
 }
 
+function isDual() { return S.job && S.job.dual_gun; }
+function selToCard() {
+  return { gesture: S.sel.gesture, target: S.sel.target, bullets: S.sel.bullets, redirect: S.sel.redirect };
+}
+function isSingleHand(g) { return S.job && S.job.single_hand.includes(g); }
+
 function renderSubmit() {
   const btn = $("#submit");
+  const addBtn = $("#add-second");
+  const cancelBtn = $("#cancel-second");
   let enabled = false;
   if (S.mode === "local") {
     const over = gameOver() || S.chooser == null;
@@ -524,23 +539,62 @@ function renderSubmit() {
     enabled = !gameOver() && S.state && S.state.players[S.seat].alive && selectionComplete();
   }
   btn.disabled = !enabled;
+  if (isDual() && S.pendingCards.length === 1) {
+    btn.textContent = "出牌并揭晓（两张）";
+    addBtn.classList.add("hidden");
+    cancelBtn.classList.remove("hidden");
+  } else {
+    btn.textContent = "出牌并揭晓";
+    cancelBtn.classList.add("hidden");
+    if (isDual() && S.pendingCards.length === 0 && enabled && isSingleHand(S.sel.gesture)) {
+      addBtn.classList.remove("hidden");
+    } else {
+      addBtn.classList.add("hidden");
+    }
+  }
 }
 
 async function submit() {
   if (!selectionComplete()) return;
+  let cards;
+  if (isDual() && S.pendingCards.length === 1) {
+    cards = [S.pendingCards[0], selToCard()];
+  } else {
+    cards = [selToCard()];
+  }
   let d;
   if (S.mode === "online") {
     d = await api("/api/room/choose", {
       method: "POST",
-      body: JSON.stringify(Object.assign({ token: S.token }, S.sel)),
+      body: JSON.stringify({ token: S.token, cards }),
     });
   } else {
-    d = await api("/api/choose", { method: "POST", body: JSON.stringify(S.sel) });
+    d = await api("/api/choose", { method: "POST", body: JSON.stringify({ cards }) });
   }
   apply(d);
   if (!d.error && d.state) {
     $("#log-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
   }
+}
+
+function addSecondCard() {
+  if (!selectionComplete() || !isDual()) return;
+  if (!isSingleHand(S.sel.gesture)) {
+    showError("双枪只能双出：枪 / 勾引 / 拳 / 恐吓 / joker。");
+    return;
+  }
+  S.pendingCards = [selToCard()];
+  resetSel();
+  Sound.click();
+  renderHand();
+  renderPickers();
+  renderSubmit();
+}
+
+function cancelSecond() {
+  S.pendingCards = [];
+  Sound.click();
+  renderSubmit();
 }
 
 function renderReveal() {
@@ -626,14 +680,68 @@ function renderSeatConfig(total) {
   }
 }
 
+function jobOptionsHtml(selected = 0) {
+  return Object.entries(JOBS).map(([k, v]) =>
+    `<option value="${k}" ${Number(k) === selected ? "selected" : ""}>${v}</option>`
+  ).join("");
+}
+
+function renderLocalJobs() {
+  const total = clampInt($("#local-total").value, 2, 8);
+  const ai = clampInt($("#local-ai").value, 0, total - 1);
+  const box = $("#local-jobs");
+  box.innerHTML = "";
+  for (let i = 0; i < total; i++) {
+    const label = i === 0 ? "你" : (i <= ai ? "电脑" + i : "玩家" + i);
+    const row = document.createElement("div");
+    row.className = "setup-row";
+    row.innerHTML = `<span class="setup-label">${label}</span>
+      <select id="local-job-${i}">${jobOptionsHtml(0)}</select>`;
+    box.appendChild(row);
+  }
+}
+
+function renderOnlineJobs() {
+  const total = clampInt($("#online-total").value, 2, 8);
+  const box = $("#online-jobs");
+  box.innerHTML = "";
+  for (let i = 0; i < total; i++) {
+    const row = document.createElement("div");
+    row.className = "setup-row";
+    row.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
+      <select id="online-job-${i}">${jobOptionsHtml(0)}</select>`;
+    box.appendChild(row);
+  }
+}
+
+function collectJobs(prefix, total) {
+  const jobs = [];
+  for (let i = 0; i < total; i++) {
+    const el = document.getElementById(prefix + i);
+    jobs.push(el ? Number(el.value) : 0);
+  }
+  return jobs;
+}
+
+function syncModeUI() {
+  const lm = $("#local-mode").value;
+  $("#local-jobs").classList.toggle("hidden", lm !== "occupation");
+  if (lm === "occupation") renderLocalJobs();
+  const om = $("#online-mode").value;
+  $("#online-jobs").classList.toggle("hidden", om !== "occupation");
+  if (om === "occupation") renderOnlineJobs();
+}
+
 async function startLocal() {
   const total = clampInt($("#local-total").value, 2, 8);
   const ai = clampInt($("#local-ai").value, 0, total - 1);
+  const mode = $("#local-mode").value;
+  const jobs = mode === "occupation" ? collectJobs("local-job-", total) : null;
   Sound.ensure();
   Sound.startBgm();
   const d = await api("/api/new", {
     method: "POST",
-    body: JSON.stringify({ total, ai_count: ai }),
+    body: JSON.stringify({ total, ai_count: ai, mode, jobs }),
   });
   if (!d.error) $("#setup").classList.add("hidden");
   apply(d);
@@ -643,15 +751,19 @@ async function createRoom() {
   Sound.ensure();
   Sound.startBgm();
   const total = clampInt($("#online-total").value, 2, 8);
+  const mode = $("#online-mode").value;
   const seats = [];
   for (let i = 1; i < total; i++) {
     const sel = document.getElementById("seat-type-" + i);
     seats.push(sel ? sel.value : "ai");
   }
+  const jobs = mode === "occupation" ? collectJobs("online-job-", total) : null;
   const body = {
     host_name: $("#host-name").value,
     total,
     seats,
+    mode,
+    jobs,
   };
   const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
   if (d.error) { showOnlineError(d.error); return; }
@@ -766,6 +878,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#room-start").onclick = startRoom;
   $("#room-rematch").onclick = rematchRoom;
   $("#cover-open").onclick = openCover;
+  $("#add-second").onclick = addSecondCard;
+  $("#cancel-second").onclick = cancelSecond;
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
   $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
@@ -784,11 +898,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#local-total").onchange = () => {
     const total = clampInt($("#local-total").value, 2, 8);
     $("#local-ai").max = total - 1;
+    syncModeUI();
   };
+  $("#local-ai").onchange = () => syncModeUI();
   $("#local-ai").max = 7;
-  $("#online-total").onchange = () => renderSeatConfig(clampInt($("#online-total").value, 2, 8));
+  $("#local-mode").onchange = () => syncModeUI();
+  $("#online-mode").onchange = () => syncModeUI();
+  $("#online-total").onchange = () => {
+    renderSeatConfig(clampInt($("#online-total").value, 2, 8));
+    syncModeUI();
+  };
   $("#bgm-upload").onclick = uploadBgm;
   renderSeatConfig(3);
+  syncModeUI();
   fetchBgm();
 
   const sess = loadSession();
