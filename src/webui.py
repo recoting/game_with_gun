@@ -449,6 +449,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send_file("index.html", "text/html; charset=utf-8")
+        elif path == "/codex.html":
+            self._send_file("codex.html", "text/html; charset=utf-8")
+        elif path == "/codex.js":
+            self._send_file("codex.js", "application/javascript; charset=utf-8")
         elif path == "/style.css":
             self._send_file("style.css", "text/css; charset=utf-8")
         elif path == "/app.js":

@@ -943,10 +943,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#add-second").onclick = addSecondCard;
   $("#cancel-second").onclick = cancelSecond;
   $("#sound-toggle").onclick = () => Sound.toggle();
-  $("#codex-open").onclick = openCodex;
-  $("#codex-close").onclick = closeCodex;
-  $("#codex-tab-jobs").onclick = () => renderCodex("jobs");
-  $("#codex-tab-gestures").onclick = () => renderCodex("gestures");
+  $("#codex-open").onclick = () => window.open("/codex.html", "_blank");
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
   $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
   $("#room-copy").onclick = () => {
