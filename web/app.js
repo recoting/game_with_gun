@@ -110,6 +110,10 @@ const Sound = {
         bgmAudio = new Audio(S.bgm.file_url);
         bgmAudio.loop = true;
         bgmAudio.volume = (S.bgm.volume != null ? S.bgm.volume : 0.5);
+        bgmAudio.onerror = () => {
+          bgmAudio = null;
+          this.startSynth();
+        };
       }
       bgmAudio.play().catch(() => {});
       return;

@@ -14,7 +14,7 @@ import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote, unquote
 
 from engine import (GameState, Move, resolve_turn, classify_move, legal_summary,
                     MIN_PLAYERS, MAX_PLAYERS)
@@ -372,7 +372,7 @@ def bgm_payload():
     fname = os.path.basename((cfg.get("file") or "").strip())
     file_url = None
     if fname and os.path.isfile(os.path.join(BGM_DIR, fname)):
-        file_url = "/bgm/" + fname
+        file_url = "/bgm/" + quote(fname)
     return {"file": fname, "file_url": file_url, "volume": cfg.get("volume", 0.5)}
 
 
@@ -471,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "not found"}, 404)
 
     def _bgm_file_http(self, path):
-        name = os.path.basename(path[len("/bgm/"):])
+        name = os.path.basename(unquote(path[len("/bgm/"):]))
         full = os.path.join(BGM_DIR, name)
         if not name or not os.path.isfile(full):
             self._send_json({"error": "not found"}, 404)
