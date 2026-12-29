@@ -312,7 +312,7 @@ function renderLobby() {
   const isHost = S.seat === 0;
   $("#room-start").classList.toggle("hidden", !isHost);
   $("#lobby-hint").textContent = isHost
-    ? "把上面的地址发给其他玩家，人齐后开始（空位会自动补电脑）。"
+    ? "把上面的地址发给其他玩家，人齐后开始（空位会自动补电脑）。本机若开着系统代理（Clash 等），请先关闭或让局域网地址直连，否则自己用这些地址也会打不开。"
     : "等待房主开始对局…";
 }
 
