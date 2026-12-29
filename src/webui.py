@@ -20,6 +20,7 @@ from engine import (GameState, Move, Card, resolve_turn, classify_move, legal_su
                     MIN_PLAYERS, MAX_PLAYERS, JOB_NONE, JOB_NAMES)
 from bots import bot_choose
 from gestures import GESTURES
+from codex import codex_payload, save_story
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -465,6 +466,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(room_payload(seat))
         elif path == "/api/bgm":
             self._send_json(bgm_payload())
+        elif path == "/api/codex":
+            self._send_json(codex_payload())
         elif path.startswith("/bgm/"):
             self._bgm_file_http(path)
         else:
@@ -493,8 +496,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._room_choose_http()
             elif path == "/api/bgm/upload":
                 self._bgm_upload_http()
+            elif path == "/api/codex/story":
+                self._codex_story_http()
             else:
                 self._send_json({"error": "not found"}, 404)
+
+    def _codex_story_http(self):
+        body = self._read_body()
+        try:
+            job_id = int(body.get("job_id"))
+        except (TypeError, ValueError):
+            self._send_json({"error": "缺少 job_id。"})
+            return
+        story = str(body.get("story") or "")
+        save_story(job_id, story)
+        self._send_json(codex_payload())
 
     def _bgm_file_http(self, path):
         name = os.path.basename(unquote(path[len("/bgm/"):]))

@@ -11,6 +11,7 @@
     <h1>枪手博弈</h1>
     <div class="hud">
       <span id="round-label">第 1 回合</span>
+      <button id="codex-open" class="ghost">图鉴</button>
       <button id="sound-toggle" class="ghost">🔊 声音开</button>
       <button id="new-game" class="ghost">新对局</button>
     </div>
@@ -150,6 +151,20 @@
       <h2 id="cover-title">轮到 …</h2>
       <p>请把屏幕交给这位玩家，准备好后再翻开手牌。</p>
       <button id="cover-open" class="primary">我准备好了</button>
+    </div>
+  </div>
+
+  <div id="codex" class="overlay hidden">
+    <div class="codex-card">
+      <div class="codex-head">
+        <h2>图鉴</h2>
+        <button id="codex-close" class="ghost">关闭</button>
+      </div>
+      <div class="tabs">
+        <button id="codex-tab-jobs" class="tab active">职业</button>
+        <button id="codex-tab-gestures" class="tab">手势</button>
+      </div>
+      <div id="codex-body" class="codex-body"></div>
     </div>
   </div>
 

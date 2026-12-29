@@ -22,6 +22,7 @@ const S = {
   lan_ips: [],
   job: null,
   pendingCards: [],
+  codex: null,
   pollTimer: null,
 };
 
@@ -597,6 +598,67 @@ function cancelSecond() {
   renderSubmit();
 }
 
+/* ---------- 图鉴 ---------- */
+
+async function openCodex() {
+  if (!S.codex) S.codex = await api("/api/codex");
+  $("#codex").classList.remove("hidden");
+  renderCodex("jobs");
+}
+
+function closeCodex() {
+  $("#codex").classList.add("hidden");
+}
+
+function renderCodex(tab) {
+  $("#codex-tab-jobs").classList.toggle("active", tab === "jobs");
+  $("#codex-tab-gestures").classList.toggle("active", tab === "gestures");
+  const body = $("#codex-body");
+  if (tab === "jobs") {
+    body.innerHTML = S.codex.jobs.map((j) => `
+      <div class="codex-item">
+        <h3>${escapeHtml(j.name)}</h3>
+        <div class="line"><b>能力</b>：${escapeHtml(j.ability)}</div>
+        <div class="line"><b>触发</b>：${escapeHtml(j.trigger)}</div>
+        <div class="line"><b>细节</b>：${escapeHtml(j.detail)}</div>
+        <div class="story-box">
+          <b>小故事</b>
+          <div class="story-text" id="story-view-${j.id}">${j.story ? escapeHtml(j.story) : "（待填写）"}</div>
+          <div class="story-actions">
+            <button onclick="editStory(${j.id})">${j.story ? "编辑故事" : "填写故事"}</button>
+          </div>
+        </div>
+      </div>`).join("");
+  } else {
+    body.innerHTML = S.codex.gestures.map((g) => `
+      <div class="codex-item">
+        <h3>#${g.id} ${escapeHtml(g.name)}${g.cost ? `<span class="cost">${escapeHtml(String(g.cost))} 弹</span>` : ""}</h3>
+        <div class="line"><b>速查</b>：${escapeHtml(g.brief)}</div>
+        <div class="line">${escapeHtml(g.desc)}</div>
+      </div>`).join("");
+  }
+}
+
+window.editStory = (jobId) => {
+  const job = S.codex.jobs.find((j) => j.id === jobId);
+  const view = document.getElementById("story-view-" + jobId);
+  view.innerHTML = `<textarea id="story-input-${jobId}">${escapeHtml(job.story)}</textarea>
+    <div class="story-actions">
+      <button onclick="saveStory(${jobId})">保存</button>
+      <button onclick="renderCodex('jobs')">取消</button>
+    </div>`;
+};
+
+window.saveStory = async (jobId) => {
+  const val = document.getElementById("story-input-" + jobId).value;
+  const d = await api("/api/codex/story", {
+    method: "POST",
+    body: JSON.stringify({ job_id: jobId, story: val }),
+  });
+  S.codex = d;
+  renderCodex("jobs");
+};
+
 function renderReveal() {
   const wrap = $("#reveal-wrap");
   const rev = S.state.last_reveal;
@@ -881,6 +943,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#add-second").onclick = addSecondCard;
   $("#cancel-second").onclick = cancelSecond;
   $("#sound-toggle").onclick = () => Sound.toggle();
+  $("#codex-open").onclick = openCodex;
+  $("#codex-close").onclick = closeCodex;
+  $("#codex-tab-jobs").onclick = () => renderCodex("jobs");
+  $("#codex-tab-gestures").onclick = () => renderCodex("gestures");
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
   $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
   $("#room-copy").onclick = () => {
