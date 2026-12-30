@@ -1025,7 +1025,7 @@ function renderCfgJobs() {
     if (currentMode === "dual") {
       r.innerHTML = `<span class="setup-label">座位 ${i + 1}（主/副）</span>
         <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>
-        <select id="cfg-job2-${i}">${jobOptionsHtml(0)}</select>`;
+        <select id="cfg-job-2-${i}">${jobOptionsHtml(0)}</select>`;
     } else {
       r.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
         <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>`;
