@@ -28,8 +28,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 JOB_CHOICES = [j for j in JOB_NAMES if j != JOB_NONE]
 BGM_DIR = os.path.join(WEB, "bgm")
+BG_DIR = os.path.join(WEB, "bg")
 BGM_CONFIG_PATH = os.path.join(BGM_DIR, "config.json")
 AUDIO_EXTS = {".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".webm"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 CTYPE_BY_EXT = {
     ".mp3": "audio/mpeg",
     ".ogg": "audio/ogg",
@@ -62,6 +64,8 @@ ROOM = {
     "mode": "basic",
     "jobs": [],
     "jobs2": [],
+    "start_lives": 1,
+    "start_bullets": 0,
     "prophet_seat": None,
 }
 
@@ -110,7 +114,7 @@ def first_alive_human_local():
 
 
 def new_local_room(ai_count, total, mode="basic", jobs=None, jobs2=None,
-                   random_jobs=False):
+                   random_jobs=False, start_lives=1, start_bullets=0):
     global GAME, SEAT_TYPES, PENDING, CHOOSER, DEFERRED_PROPHETS, LOCAL_MODE, LOCAL_JOBS, LOCAL_JOBS2
     total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
     ai_count = max(0, min(total - 1, int(ai_count)))
@@ -132,7 +136,8 @@ def new_local_room(ai_count, total, mode="basic", jobs=None, jobs2=None,
         else:
             names.append(f"玩家{i}")
             types.append("human")
-    GAME = GameState(names, jobs=jobs, jobs2=jobs2, mode=mode)
+    GAME = GameState(names, jobs=jobs, jobs2=jobs2, mode=mode,
+                     start_lives=start_lives, start_bullets=start_bullets)
     SEAT_TYPES = types
     LOCAL_MODE = mode
     LOCAL_JOBS = jobs
@@ -330,7 +335,7 @@ def _seat_dict(typ, name):
 
 
 def room_create(host_name, total, seat_specs, mode="basic", jobs=None,
-                jobs2=None, random_jobs=False):
+                jobs2=None, random_jobs=False, start_lives=1, start_bullets=0):
     ROOM["status"] = "lobby"
     ROOM["game"] = None
     ROOM["pending"] = {}
@@ -344,6 +349,8 @@ def room_create(host_name, total, seat_specs, mode="basic", jobs=None,
     ROOM["mode"] = mode
     ROOM["jobs"] = [int(j) for j in jobs[:total]] + [JOB_NONE] * (total - len(jobs))
     ROOM["jobs2"] = [int(j) for j in jobs2[:total]] + [JOB_NONE] * (total - len(jobs2))
+    ROOM["start_lives"] = max(1, int(start_lives))
+    ROOM["start_bullets"] = max(0, int(start_bullets))
     seats = [_seat_dict("host", host_name)]
     for i, typ in enumerate(seat_specs):
         seat_index = i + 1
@@ -421,7 +428,9 @@ def room_start():
             s["joined"] = True
     names = [s["name"] for s in ROOM["seats"]]
     ROOM["game"] = GameState(names, jobs=ROOM["jobs"],
-                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"])
+                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"],
+                             start_lives=ROOM.get("start_lives", 1),
+                             start_bullets=ROOM.get("start_bullets", 0))
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     ROOM["prophet_seat"] = None
@@ -433,7 +442,9 @@ def room_rematch():
         return {"error": "现在不能再来一局。"}
     names = [s["name"] for s in ROOM["seats"]]
     ROOM["game"] = GameState(names, jobs=ROOM["jobs"],
-                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"])
+                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"],
+                             start_lives=ROOM.get("start_lives", 1),
+                             start_bullets=ROOM.get("start_bullets", 0))
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     ROOM["prophet_seat"] = None
@@ -554,6 +565,18 @@ def bgm_payload():
     return {"file": fname, "file_url": file_url, "volume": cfg.get("volume", 0.5)}
 
 
+def bg_payload():
+    out = []
+    try:
+        names = sorted(os.listdir(BG_DIR))
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        if os.path.splitext(name)[1].lower() in IMAGE_EXTS:
+            out.append("/bg/" + quote(name))
+    return out
+
+
 # ---------- HTTP ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -623,10 +646,14 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(room_payload(seat))
         elif path == "/api/bgm":
             self._send_json(bgm_payload())
+        elif path == "/api/bg":
+            self._send_json(bg_payload())
         elif path == "/api/codex":
             self._send_json(codex_payload())
         elif path.startswith("/bgm/"):
             self._bgm_file_http(path)
+        elif path.startswith("/bg/"):
+            self._bg_file_http(path)
         else:
             self._send_json({"error": "not found"}, 404)
 
@@ -639,7 +666,9 @@ class Handler(BaseHTTPRequestHandler):
                                mode=body.get("mode", "basic"),
                                jobs=body.get("jobs"),
                                jobs2=body.get("jobs2"),
-                               random_jobs=bool(body.get("random_jobs")))
+                               random_jobs=bool(body.get("random_jobs")),
+                               start_lives=body.get("start_lives", 1),
+                               start_bullets=body.get("start_bullets", 0))
                 self._send_json(local_payload())
             elif path == "/api/choose":
                 self._local_choose_http()
@@ -685,6 +714,24 @@ class Handler(BaseHTTPRequestHandler):
             data = f.read()
         ext = os.path.splitext(name)[1].lower()
         self._send_binary(data, CTYPE_BY_EXT.get(ext, "application/octet-stream"))
+
+    def _bg_file_http(self, path):
+        name = os.path.basename(unquote(path[len("/bg/"):]))
+        full = os.path.join(BG_DIR, name)
+        if not name or not os.path.isfile(full):
+            self._send_json({"error": "not found"}, 404)
+            return
+        ext = os.path.splitext(name)[1].lower()
+        ctype = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }.get(ext, "application/octet-stream")
+        with open(full, "rb") as f:
+            data = f.read()
+        self._send_binary(data, ctype)
 
     def _bgm_upload_http(self):
         qs = parse_qs(urlparse(self.path).query)
@@ -760,7 +807,9 @@ class Handler(BaseHTTPRequestHandler):
         jobs = body.get("jobs") or [JOB_NONE] * total
         jobs2 = body.get("jobs2") or [JOB_NONE] * total
         room_create(host_name, total, seat_specs, mode=mode, jobs=jobs, jobs2=jobs2,
-                    random_jobs=bool(body.get("random_jobs")))
+                    random_jobs=bool(body.get("random_jobs")),
+                    start_lives=body.get("start_lives", 1),
+                    start_bullets=body.get("start_bullets", 0))
         self._send_json({"seat": 0, "token": ROOM["seats"][0]["token"], **room_payload(0)})
 
     def _room_join_http(self):

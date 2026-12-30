@@ -29,6 +29,10 @@ const S = {
 
 const $ = (sel) => document.querySelector(sel);
 let bgmAudio = null;
+let scope = "local";
+let currentMode = null;
+let bgList = [];
+let bgIndex = 0;
 const JOBS = {
   0: "无", 1: "胆小鬼", 2: "猎人", 3: "双枪", 4: "育种者", 5: "贪婪",
   6: "瞌睡者", 7: "傲慢", 8: "拍照师", 9: "虚空", 10: "暴怒",
@@ -370,6 +374,7 @@ function renderPlayers() {
           </span>
           <span class="player-status ${p.alive ? "alive-badge" : "dead-badge"}">${p.alive ? "存活" : "出局"} · ${kind}</span>
         </div>
+        <div class="stat-row"><span class="label">命</span><span>${p.lives}</span></div>
         <div class="stat-row"><span class="label">子弹</span><span>${p.bullets}${p.debt ? "（欠 " + p.debt + "）" : ""}</span></div>
         <div class="stat-row"><span class="label">伤势</span><span class="dots">${dots(p.injury, 5)}</span><span>${p.injury}/5</span></div>
         <div class="stat-row"><span class="label">恐惧</span><span class="dots">${dots(p.fear, 3)}</span><span>${p.fear}/3</span></div>
@@ -840,6 +845,147 @@ function showError(msg) {
 
 function showSetup() {
   $("#setup").classList.remove("hidden");
+  renderHome();
+}
+
+function renderHome() {
+  $("#setup-home").classList.remove("hidden");
+  $("#setup-config").classList.add("hidden");
+  $("#bgm-panel").classList.add("hidden");
+  $("#scope-local").classList.toggle("active", scope === "local");
+  $("#scope-online").classList.toggle("active", scope === "online");
+  $("#home-join").classList.toggle("hidden", scope !== "online");
+  $("#home-hint").textContent = scope === "local"
+    ? "本机热座：你和朋友轮流暗选，电脑自动补位。"
+    : "联机开房：房主创建房间，其他人加入。";
+}
+
+function openConfig(mode) {
+  currentMode = mode;
+  $("#setup-home").classList.add("hidden");
+  $("#setup-config").classList.remove("hidden");
+  const names = { basic: "基本模式", single: "单职业模式", dual: "双职业模式" };
+  $("#config-title").textContent = names[mode] + (scope === "local" ? " · 本机" : " · 联机");
+  const isLocal = scope === "local";
+  $("#config-start").classList.toggle("hidden", !isLocal);
+  $("#config-create").classList.toggle("hidden", isLocal);
+  let body = "";
+  if (isLocal) {
+    body += `<div class="setup-row"><span class="setup-label">总人数</span><input id="cfg-total" type="number" min="2" max="8" value="3"></div>`;
+    body += `<div class="setup-row"><span class="setup-label">电脑人数</span><input id="cfg-ai" type="number" min="0" max="7" value="2"></div>`;
+  } else {
+    body += `<div class="setup-row"><span class="setup-label">你的名字</span><input id="cfg-host" maxlength="16" value="房主"></div>`;
+    body += `<div class="setup-row"><span class="setup-label">总人数</span><input id="cfg-total" type="number" min="2" max="8" value="3"></div>`;
+    body += `<div id="cfg-seats"></div>`;
+  }
+  body += `<div class="setup-row"><span class="setup-label">初始命数</span><input id="cfg-lives" type="number" min="1" max="9" value="1"></div>`;
+  body += `<div class="setup-row"><span class="setup-label">初始子弹</span><input id="cfg-bullets" type="number" min="0" max="9" value="0"></div>`;
+  if (mode === "single") {
+    body += `<p class="hint">单职业模式：所有座位的职业将完全随机分配。</p>`;
+  } else if (mode === "dual") {
+    body += `<div id="cfg-jobs"></div>`;
+  }
+  $("#config-body").innerHTML = body;
+  if (!isLocal) renderSeatConfig(clampInt(document.getElementById("cfg-total").value, 2, 8));
+  if (mode === "dual") renderCfgJobs();
+  $("#config-hint").textContent = "";
+}
+
+function renderCfgJobs() {
+  const total = clampInt(document.getElementById("cfg-total").value, 2, 8);
+  const box = $("#cfg-jobs");
+  box.innerHTML = "";
+  for (let i = 0; i < total; i++) {
+    const r = document.createElement("div");
+    r.className = "setup-row";
+    r.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
+      <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>
+      <select id="cfg-job2-${i}">${jobOptionsHtml(0)}</select>`;
+    box.appendChild(r);
+  }
+}
+
+async function startLocalNew() {
+  const total = clampInt(document.getElementById("cfg-total").value, 2, 8);
+  const ai = clampInt(document.getElementById("cfg-ai").value, 0, total - 1);
+  const lives = clampInt(document.getElementById("cfg-lives").value, 1, 9);
+  const bullets = clampInt(document.getElementById("cfg-bullets").value, 0, 9);
+  let mode = "basic", randomJobs = false, jobs = null, jobs2 = null;
+  if (currentMode === "single") { mode = "occupation"; randomJobs = true; }
+  else if (currentMode === "dual") {
+    mode = "occupation";
+    jobs = collectJobs("cfg-job-", total);
+    jobs2 = collectJobs2("cfg-job-", total);
+  }
+  Sound.ensure();
+  Sound.startBgm();
+  const d = await api("/api/new", {
+    method: "POST",
+    body: JSON.stringify({ total, ai_count: ai, mode, jobs, jobs2, random_jobs: randomJobs, start_lives: lives, start_bullets: bullets }),
+  });
+  if (!d.error) $("#setup").classList.add("hidden");
+  apply(d);
+}
+
+async function createRoomNew() {
+  const total = clampInt(document.getElementById("cfg-total").value, 2, 8);
+  const lives = clampInt(document.getElementById("cfg-lives").value, 1, 9);
+  const bullets = clampInt(document.getElementById("cfg-bullets").value, 0, 9);
+  const host = (document.getElementById("cfg-host").value || "房主").trim().slice(0, 16) || "房主";
+  const seats = [];
+  for (let i = 1; i < total; i++) {
+    const s = document.getElementById("seat-type-" + i);
+    seats.push(s ? s.value : "ai");
+  }
+  let mode = "basic", randomJobs = false, jobs = null, jobs2 = null;
+  if (currentMode === "single") { mode = "occupation"; randomJobs = true; }
+  else if (currentMode === "dual") {
+    mode = "occupation";
+    jobs = collectJobs("cfg-job-", total);
+    jobs2 = collectJobs2("cfg-job-", total);
+  }
+  Sound.ensure();
+  Sound.startBgm();
+  const body = { host_name: host, total, seats, mode, jobs, jobs2, random_jobs: randomJobs, start_lives: lives, start_bullets: bullets };
+  const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
+  if (d.error) { showOnlineError(d.error); return; }
+  S.seat = d.seat;
+  S.token = d.token;
+  saveSession();
+  $("#setup").classList.add("hidden");
+  startPolling();
+  apply(d);
+}
+
+function showBgmPanel() {
+  $("#setup-home").classList.add("hidden");
+  $("#setup-config").classList.add("hidden");
+  $("#bgm-panel").classList.remove("hidden");
+}
+
+async function cycleBackground() {
+  if (!bgList.length) {
+    try { bgList = await api("/api/bg"); } catch (e) { bgList = []; }
+  }
+  if (!bgList.length) {
+    showError("还没有预设背景图，请先把图片放进 web/bg 文件夹。");
+    return;
+  }
+  bgIndex = (bgIndex + 1) % bgList.length;
+  const url = bgList[bgIndex];
+  document.body.style.backgroundImage = `url("${url}")`;
+  document.body.style.backgroundSize = "cover";
+  document.body.style.backgroundPosition = "center";
+  localStorage.setItem("gs_bg", url);
+}
+
+function applySavedBackground() {
+  const url = localStorage.getItem("gs_bg");
+  if (url) {
+    document.body.style.backgroundImage = `url("${url}")`;
+    document.body.style.backgroundSize = "cover";
+    document.body.style.backgroundPosition = "center";
+  }
 }
 
 function switchTab(tab) {
@@ -1096,8 +1242,6 @@ function openCover() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   $("#submit").onclick = submit;
-  $("#start-game").onclick = startLocal;
-  $("#room-create").onclick = createRoom;
   $("#room-join").onclick = joinRoom;
   $("#room-start").onclick = startRoom;
   $("#room-rematch").onclick = rematchRoom;
@@ -1110,8 +1254,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#review-save").onclick = saveReview;
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#codex-open").onclick = () => window.open("/codex.html", "_blank");
-  $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
-  $("#tab-online").onclick = () => { switchTab("online"); Sound.click(); };
   $("#room-copy").onclick = () => {
     navigator.clipboard && navigator.clipboard.writeText(roomAddress());
     Sound.click();
@@ -1124,25 +1266,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     showSetup();
     Sound.click();
   };
-  $("#local-total").onchange = () => {
-    const total = clampInt($("#local-total").value, 2, 8);
-    $("#local-ai").max = total - 1;
-    syncModeUI();
-  };
-  $("#local-ai").onchange = () => syncModeUI();
-  $("#local-ai").max = 7;
-  $("#local-mode").onchange = () => syncModeUI();
-  $("#online-mode").onchange = () => syncModeUI();
-  $("#local-random-jobs").onchange = () => syncModeUI();
-  $("#online-random-jobs").onchange = () => syncModeUI();
-  $("#online-total").onchange = () => {
-    renderSeatConfig(clampInt($("#online-total").value, 2, 8));
-    syncModeUI();
-  };
+  $("#scope-local").onclick = () => { scope = "local"; renderHome(); Sound.click(); };
+  $("#scope-online").onclick = () => { scope = "online"; renderHome(); Sound.click(); };
+  $("#mode-basic").onclick = () => { openConfig("basic"); Sound.click(); };
+  $("#mode-single").onclick = () => { openConfig("single"); Sound.click(); };
+  $("#mode-dual").onclick = () => { openConfig("dual"); Sound.click(); };
+  $("#config-back").onclick = () => { renderHome(); Sound.click(); };
+  $("#config-start").onclick = startLocalNew;
+  $("#config-create").onclick = createRoomNew;
+  $("#circle-bgm").onclick = () => { showBgmPanel(); Sound.click(); };
+  $("#bgm-back").onclick = () => { renderHome(); Sound.click(); };
+  $("#circle-review").onclick = () => { $("#setup").classList.add("hidden"); openReview(); Sound.click(); };
+  $("#circle-bg").onclick = () => { cycleBackground(); Sound.click(); };
   $("#bgm-upload").onclick = uploadBgm;
-  renderSeatConfig(3);
-  syncModeUI();
+  $("#config-body").addEventListener("change", (e) => {
+    if (e.target && e.target.id === "cfg-total") {
+      const total = clampInt(e.target.value, 2, 8);
+      if (scope === "online") renderSeatConfig(total);
+      if (currentMode === "dual") renderCfgJobs();
+    }
+  });
   fetchBgm();
+  applySavedBackground();
 
   const sess = loadSession();
   if (sess && sess.token) {

@@ -78,6 +78,15 @@ def job_display(p):
     return "+".join(names) if names else "无"
 
 
+def _lose_life(p, log, reason):
+    if p.lives > 0:
+        p.lives -= 1
+        log.append(f"【{p.name}】{reason}，失去 1 条命（剩余 {p.lives} 条）。")
+    if p.lives <= 0:
+        p.alive = False
+        log.append(f"【{p.name}】出局。")
+
+
 class Card:
     __slots__ = ("gesture", "target", "bullets", "redirect")
 
@@ -102,12 +111,13 @@ class Player:
                  "job", "job2", "extra", "greedy_streak", "arrogant_success",
                  "rage", "clear_used", "loan_used", "gluttony_absorbed",
                  "ginseng_counts", "bullet_streak", "prophet_ready",
-                 "prophet_active", "prev_gun")
+                 "prophet_active", "prev_gun", "lives")
 
     def __init__(self, idx, name, job=JOB_NONE, job2=JOB_NONE):
         self.idx = idx
         self.name = name
         self.alive = True
+        self.lives = 1
         self.bullets = 0
         self.injury = 0
         self.fear = 0
@@ -136,6 +146,7 @@ class Player:
             "idx": self.idx,
             "name": self.name,
             "alive": self.alive,
+            "lives": self.lives,
             "bullets": self.bullets,
             "injury": self.injury,
             "fear": self.fear,
@@ -182,7 +193,8 @@ class Move:
 
 
 class GameState:
-    def __init__(self, names, jobs=None, jobs2=None, mode="basic"):
+    def __init__(self, names, jobs=None, jobs2=None, mode="basic",
+                 start_lives=1, start_bullets=0):
         if not (MIN_PLAYERS <= len(names) <= MAX_PLAYERS):
             raise ValueError(f"玩家人数需在 {MIN_PLAYERS}-{MAX_PLAYERS} 之间")
         self.mode = "occupation" if mode == "occupation" else "basic"
@@ -199,6 +211,9 @@ class GameState:
             if j2 == j1:
                 j2 = JOB_NONE
             self.players.append(Player(i, n, j1, j2))
+        for p in self.players:
+            p.lives = max(1, int(start_lives))
+            p.bullets = max(0, int(start_bullets))
         self.round = 1
         self.winner = None
         self.last_reveal = None
@@ -657,7 +672,6 @@ def resolve_turn(state, moves):
     incoming = {}
     for rec in active_guns:
         incoming.setdefault(rec.card.target, []).append(rec)
-    deaths = set()
     gun_hits = []
     for target_idx, glist in incoming.items():
         t = state.players[target_idx]
@@ -673,37 +687,37 @@ def resolve_turn(state, moves):
         if target_idx in shields and has_job(t, COWARD):
             five = [g for g in glist if g.card.bullets == 5]
             if five:
-                deaths.add(target_idx)
                 for g in five:
                     gun_hits.append((g.player, target_idx))
-                log.append(f"【{t.name}】胆小鬼的盾被 5 发枪击破，命中即死。")
+                log.append(f"【{t.name}】胆小鬼的盾被 5 发枪击破，命中。")
+                _lose_life(t, log, "被 5 发枪破盾命中")
             else:
                 log.append(f"【{t.name}】胆小鬼的盾挡下全部 1/2 发枪。")
             continue
         if len(glist) >= 2:
-            deaths.add(target_idx)
             for g in glist:
                 gun_hits.append((g.player, target_idx))
             shooters = "、".join(state.players[g.player].name for g in glist)
-            log.append(f"【{t.name}】被 {len(glist)} 人同时瞄准（{shooters}），无论出多少发都必死。")
+            log.append(f"【{t.name}】被 {len(glist)} 人同时瞄准（{shooters}），每发都算命中。")
+            for g in glist:
+                if t.alive:
+                    _lose_life(t, log, "被枪命中")
         else:
             rec = glist[0]
             shooter = state.players[rec.player].name
             if target_idx in shields and rec.card.bullets <= 2:
                 log.append(f"【{t.name}】出盾，挡下 {shooter} 的 {rec.card.bullets} 发枪。")
             else:
-                deaths.add(target_idx)
                 gun_hits.append((rec.player, target_idx))
                 if target_idx in shields:
-                    log.append(f"【{t.name}】的盾被 {rec.card.bullets} 发枪击破，命中即死。")
+                    log.append(f"【{t.name}】的盾被 {rec.card.bullets} 发枪击破，命中。")
                 else:
-                    log.append(f"【{t.name}】被 {shooter} 的 {rec.card.bullets} 发枪命中，死亡。")
+                    log.append(f"【{t.name}】被 {shooter} 的 {rec.card.bullets} 发枪命中。")
+                _lose_life(t, log, "被枪命中")
     for p in state.players:
         if p.alive and has_job(p, GLUTTONY) and p.gluttony_absorbed >= 9:
-            deaths.add(p.idx)
+            p.alive = False
             log.append(f"【{p.name}】暴食吸收达到 9 颗，自爆身亡。")
-    for idx in deaths:
-        state.players[idx].alive = False
 
     # 阶段⑦：死者手势作废（已射出的枪除外）
     for rec in recs:
@@ -960,11 +974,13 @@ def resolve_turn(state, moves):
     for p in state.players:
         if p.alive:
             if p.injury >= INJURY_DEATH:
-                p.alive = False
-                log.append(f"【{p.name}】伤势达到 {INJURY_DEATH} 层，死亡。")
+                _lose_life(p, log, f"伤势达到 {INJURY_DEATH} 层")
+                if p.alive:
+                    p.injury = 0
             elif p.fear >= FEAR_DEATH and not has_job(p, NIGHTMARE):
-                p.alive = False
-                log.append(f"【{p.name}】恐惧达到 {FEAR_DEATH} 层，死亡。")
+                _lose_life(p, log, f"恐惧达到 {FEAR_DEATH} 层")
+                if p.alive:
+                    p.fear = 0
 
     # 阶段⑨·5：名人换职业（每回合都检测；唯一最大弹者才换）
     alive_jobs = [p for p in state.players if p.alive]

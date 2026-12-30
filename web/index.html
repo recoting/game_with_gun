@@ -81,68 +81,25 @@
   </main>
 
   <div id="setup" class="overlay">
-    <div class="setup-card">
+    <div class="setup-card setup-home-card">
       <h2>枪手博弈</h2>
-      <div class="tabs">
-        <button id="tab-local" class="tab active">本机对局</button>
-        <button id="tab-online" class="tab">联机对局</button>
-      </div>
 
-      <div id="setup-local">
-        <div class="setup-row">
-          <span class="setup-label">模式</span>
-          <select id="local-mode">
-            <option value="basic">基本模式</option>
-            <option value="occupation">职业模式</option>
-          </select>
+      <div id="setup-home">
+        <div class="home-scope">
+          <button id="scope-local" class="seg active">本机对局</button>
+          <button id="scope-online" class="seg">联机对局</button>
         </div>
-        <div class="setup-row">
-          <span class="setup-label">总人数</span>
-          <input id="local-total" type="number" min="2" max="8" value="3">
+        <div class="home-circles">
+          <button id="circle-review" class="circle">对局回顾</button>
+          <button id="circle-bgm" class="circle">调整BGM</button>
+          <button id="circle-bg" class="circle">换背景</button>
         </div>
-        <div class="setup-row">
-          <span class="setup-label">电脑人数</span>
-          <input id="local-ai" type="number" min="0" max="7" value="2">
+        <div class="mode-cards">
+          <button id="mode-basic" class="mode-card">基本模式</button>
+          <button id="mode-single" class="mode-card">单职业模式</button>
+          <button id="mode-dual" class="mode-card">双职业模式</button>
         </div>
-        <div id="local-jobs" class="hidden"></div>
-        <div id="local-random-row" class="hidden">
-          <div class="setup-row">
-            <span class="setup-label">随机职业</span>
-            <input type="checkbox" id="local-random-jobs">
-          </div>
-        </div>
-        <p class="hint">电脑越少，真人越多，本机会轮流暗选（传屏玩法）。</p>
-        <button id="start-game" class="primary">开始对局</button>
-      </div>
-
-      <div id="setup-online" class="hidden">
-        <div class="online-panel">
-          <h3>开房（房主）</h3>
-          <label class="field">你的名字
-            <input id="host-name" maxlength="16" value="房主">
-          </label>
-          <div class="setup-row">
-            <span class="setup-label">模式</span>
-            <select id="online-mode">
-              <option value="basic">基本模式</option>
-              <option value="occupation">职业模式</option>
-            </select>
-          </div>
-          <div class="setup-row">
-            <span class="setup-label">总人数</span>
-            <input id="online-total" type="number" min="2" max="8" value="3">
-          </div>
-          <div id="seat-config"></div>
-          <div id="online-jobs" class="hidden"></div>
-          <div id="online-random-row" class="hidden">
-            <div class="setup-row">
-              <span class="setup-label">随机职业</span>
-              <input type="checkbox" id="online-random-jobs">
-            </div>
-          </div>
-          <button id="room-create" class="primary">开房</button>
-        </div>
-        <div class="online-panel">
+        <div id="home-join" class="online-panel hidden">
           <h3>加入房间</h3>
           <label class="field">你的名字
             <input id="join-name" maxlength="16" placeholder="玩家">
@@ -150,15 +107,26 @@
           <button id="room-join" class="primary">加入房间</button>
           <p class="hint">先让房主开好房，再点加入。</p>
         </div>
+        <p class="hint" id="home-hint"></p>
+      </div>
+
+      <div id="setup-config" class="hidden">
+        <button id="config-back" class="ghost">← 返回</button>
+        <h3 id="config-title"></h3>
+        <div id="config-body"></div>
+        <button id="config-start" class="primary">开始对局</button>
+        <button id="config-create" class="primary hidden">开房</button>
+        <p class="hint" id="config-hint"></p>
         <p id="online-error" class="error"></p>
       </div>
 
-      <div class="online-panel" id="bgm-panel">
+      <div id="bgm-panel" class="online-panel hidden">
         <h3>背景音乐（可选上传自己的 BGM）</h3>
         <label class="field">音频文件（mp3 / ogg / wav / m4a 等）
           <input id="bgm-file" type="file" accept="audio/*">
         </label>
         <button id="bgm-upload" class="primary">上传 BGM</button>
+        <button id="bgm-back" class="ghost">返回</button>
         <p class="hint" id="bgm-status"></p>
       </div>
     </div>
