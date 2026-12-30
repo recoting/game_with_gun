@@ -38,7 +38,11 @@
 
     <section id="stage" class="hidden">
       <div id="banner" class="banner hidden"></div>
-      <button id="review-open" class="ghost hidden">赛后回顾</button>
+      <div id="gameover-actions" class="action-row hidden">
+        <button id="btn-review" class="ghost">查看赛后回顾</button>
+        <button id="btn-home" class="ghost">返回主页面</button>
+        <button id="btn-rematch" class="primary">再来一局</button>
+      </div>
       <h2 id="stage-title">你的出牌</h2>
       <div id="pending-status" class="hint hidden"></div>
       <div id="prophet-peek" class="prophet-peek hidden">
@@ -147,6 +151,16 @@
       <div class="action-row">
         <button id="review-save" class="ghost">保存记录</button>
         <button id="review-close" class="ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="review-home" class="overlay hidden">
+    <div class="setup-card review-card">
+      <h2>对局回顾</h2>
+      <div id="review-home-body" class="review-body"></div>
+      <div class="action-row">
+        <button id="review-home-close" class="ghost">关闭</button>
       </div>
     </div>
   </div>

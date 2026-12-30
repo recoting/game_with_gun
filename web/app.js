@@ -25,6 +25,7 @@ const S = {
   codex: null,
   pollTimer: null,
   prophet_peek: [],
+  reviewSaved: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -33,6 +34,7 @@ let scope = "local";
 let currentMode = null;
 let bgList = [];
 let bgIndex = 0;
+let lastLocalConfig = null;
 const JOBS = {
   0: "无", 1: "胆小鬼", 2: "猎人", 3: "双枪", 4: "育种者", 5: "贪婪",
   6: "瞌睡者", 7: "傲慢", 8: "拍照师", 9: "虚空", 10: "暴怒",
@@ -237,6 +239,14 @@ function apply(d, keepSel = false) {
   if (newRound != null) S.round = newRound;
   if (!keepSel) S.coverOpen = false;
 
+  if (d.state && d.state.winner != null && !S.reviewSaved
+      && d.state.history && d.state.history.length) {
+    S.reviewSaved = true;
+    saveReviewToLocal(d.state);
+  } else if (d.state && d.state.winner == null) {
+    S.reviewSaved = false;
+  }
+
   render();
   if (d.error) showError(d.error);
   if (roundChanged) playResultSounds();
@@ -391,7 +401,7 @@ function dots(filled, total) {
 
 function renderBanner() {
   const b = $("#banner");
-  $("#review-open").classList.toggle("hidden", S.state.winner == null);
+  $("#gameover-actions").classList.toggle("hidden", S.state.winner == null);
   if (S.state.winner == null) {
     b.classList.add("hidden");
     return;
@@ -405,10 +415,17 @@ function renderBanner() {
 function openReview() {
   const body = $("#review-body");
   const history = (S.state && S.state.history) || [];
+  const kills = (S.state && S.state.players) ? S.state.players.map((p) => {
+    const cause = p.death_cause || (p.alive ? "存活" : "未知死因");
+    const killer = p.killed_by ? `击杀者：${escapeHtml(p.killed_by)}` : (p.alive ? "" : "无（自伤/规则）");
+    return `<div class="kill-row"><span class="peek-name">${escapeHtml(p.name)}</span>：${escapeHtml(cause)}${killer ? "，" + killer : ""}</div>`;
+  }).join("") : "";
   if (!history.length) {
-    body.innerHTML = "<p>暂无回顾记录。</p>";
+    body.innerHTML = kills
+      ? `<div class="review-round"><h3>击杀榜单</h3><div class="review-reveal">${kills}</div></div>`
+      : "<p>暂无回顾记录。</p>";
   } else {
-    body.innerHTML = history.map((h) => {
+    body.innerHTML = `<div class="review-round"><h3>击杀榜单</h3><div class="review-reveal">${kills}</div></div>` + history.map((h) => {
       const rev = (h.reveal || []).map((r) => {
         const meta = gestureMeta(r.gesture);
         const target = r.target != null
@@ -445,6 +462,82 @@ function saveReview() {
   a.remove();
   URL.revokeObjectURL(a.href);
 }
+
+function loadReviews() {
+  try {
+    const raw = localStorage.getItem("gs_reviews");
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveReviewToLocal(state) {
+  const reviews = loadReviews();
+  reviews.push({
+    id: Date.now(),
+    savedAt: new Date().toLocaleString(),
+    winner: state.winner,
+    round: state.round,
+    players: (state.players || []).map((p) => p.name),
+    history: state.history || [],
+  });
+  while (reviews.length > 10) reviews.shift();
+  try {
+    localStorage.setItem("gs_reviews", JSON.stringify(reviews));
+  } catch (e) {}
+}
+
+function openReviewHome() {
+  const body = $("#review-home-body");
+  const reviews = loadReviews();
+  const current = (S.state && S.state.history && S.state.history.length)
+    ? [{ id: "current", savedAt: "当前对局", winner: S.state.winner, round: S.state.round, players: S.state.players.map((p) => p.name), history: S.state.history }]
+    : [];
+  const all = current.concat(reviews);
+  if (!all.length) {
+    body.innerHTML = "<p>还没有保存的对局记录。</p>";
+  } else {
+    body.innerHTML = all.map((r) => `
+      <div class="review-row">
+        <div>
+          <b>${escapeHtml(r.savedAt)}</b> · 第 ${r.round} 回合 · ${r.winner === "draw" ? "平局" : (r.players && r.players[r.winner] ? escapeHtml(r.players[r.winner]) : "?")} 获胜
+        </div>
+        <div class="review-actions">
+          <button onclick="viewReview(${r.id === "current" ? '"current"' : r.id})">查看</button>
+          ${r.id === "current" ? "" : `<button onclick="deleteReview(${r.id})">删除</button>`}
+        </div>
+      </div>`).join("");
+  }
+  $("#review-home").classList.remove("hidden");
+}
+
+window.viewReview = (id) => {
+  const reviews = loadReviews();
+  const r = id === "current"
+    ? { history: S.state.history, round: S.state.round, players: S.state.players.map((p) => p.name) }
+    : reviews.find((x) => x.id === id);
+  if (!r) return;
+  $("#review-home").classList.add("hidden");
+  $("#review-body").innerHTML = r.history.map((h) => {
+    const rev = (h.reveal || []).map((x) => {
+      const meta = gestureMeta(x.gesture);
+      const target = x.target != null ? " → " + escapeHtml(r.players[x.target]) : "";
+      const bullets = x.bullets != null ? `（${x.bullets} 发）` : "";
+      return `<span>${escapeHtml(x.name)}：#${x.gesture} ${escapeHtml(meta.name)}${bullets}${target}</span>`;
+    }).join("；");
+    const log = (h.log || []).map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+    return `<div class="review-round"><h3>第 ${h.round} 回合</h3><div class="review-reveal">${rev || "无揭晓"}</div><ul class="review-log">${log}</ul></div>`;
+  }).join("");
+  $("#review").classList.remove("hidden");
+};
+
+window.deleteReview = (id) => {
+  let reviews = loadReviews();
+  reviews = reviews.filter((x) => x.id !== id);
+  try { localStorage.setItem("gs_reviews", JSON.stringify(reviews)); } catch (e) {}
+  openReviewHome();
+};
 
 function renderStageLocal() {
   const title = $("#stage-title");
@@ -848,6 +941,38 @@ function showSetup() {
   renderHome();
 }
 
+function goHome() {
+  stopPolling();
+  clearSession();
+  S.mode = null;
+  S.state = null;
+  S.reviewSaved = false;
+  showSetup();
+}
+
+async function rematchOrRestart() {
+  if (S.mode === "online") {
+    if (S.seat !== 0) {
+      showError("只有房主能再来一局。");
+      return;
+    }
+    await rematchRoom();
+    return;
+  }
+  if (!lastLocalConfig) {
+    goHome();
+    return;
+  }
+  Sound.ensure();
+  Sound.startBgm();
+  const d = await api("/api/new", {
+    method: "POST",
+    body: JSON.stringify(lastLocalConfig),
+  });
+  S.reviewSaved = false;
+  apply(d);
+}
+
 function renderHome() {
   $("#setup-home").classList.remove("hidden");
   $("#setup-config").classList.add("hidden");
@@ -880,14 +1005,13 @@ function openConfig(mode) {
   }
   body += `<div class="setup-row"><span class="setup-label">初始命数</span><input id="cfg-lives" type="number" min="1" max="9" value="1"></div>`;
   body += `<div class="setup-row"><span class="setup-label">初始子弹</span><input id="cfg-bullets" type="number" min="0" max="9" value="0"></div>`;
-  if (mode === "single") {
-    body += `<p class="hint">单职业模式：所有座位的职业将完全随机分配。</p>`;
-  } else if (mode === "dual") {
+  if (mode === "single" || mode === "dual") {
+    body += `<div class="setup-row"><span class="setup-label">随机职业</span><input type="checkbox" id="cfg-random"></div>`;
     body += `<div id="cfg-jobs"></div>`;
   }
   $("#config-body").innerHTML = body;
   if (!isLocal) renderSeatConfig(clampInt(document.getElementById("cfg-total").value, 2, 8));
-  if (mode === "dual") renderCfgJobs();
+  if (mode === "single" || mode === "dual") renderCfgJobs();
   $("#config-hint").textContent = "";
 }
 
@@ -898,9 +1022,14 @@ function renderCfgJobs() {
   for (let i = 0; i < total; i++) {
     const r = document.createElement("div");
     r.className = "setup-row";
-    r.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
-      <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>
-      <select id="cfg-job2-${i}">${jobOptionsHtml(0)}</select>`;
+    if (currentMode === "dual") {
+      r.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
+        <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>
+        <select id="cfg-job2-${i}">${jobOptionsHtml(0)}</select>`;
+    } else {
+      r.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
+        <select id="cfg-job-${i}">${jobOptionsHtml(0)}</select>`;
+    }
     box.appendChild(r);
   }
 }
@@ -911,17 +1040,26 @@ async function startLocalNew() {
   const lives = clampInt(document.getElementById("cfg-lives").value, 1, 9);
   const bullets = clampInt(document.getElementById("cfg-bullets").value, 0, 9);
   let mode = "basic", randomJobs = false, jobs = null, jobs2 = null;
-  if (currentMode === "single") { mode = "occupation"; randomJobs = true; }
-  else if (currentMode === "dual") {
+  const dual = currentMode === "dual";
+  const random = (currentMode === "single" || currentMode === "dual")
+    && document.getElementById("cfg-random").checked;
+  if (currentMode === "single" || currentMode === "dual") {
     mode = "occupation";
-    jobs = collectJobs("cfg-job-", total);
-    jobs2 = collectJobs2("cfg-job-", total);
+    if (random) {
+      randomJobs = true;
+      jobs = null;
+      jobs2 = null;
+    } else {
+      jobs = collectJobs("cfg-job-", total);
+      jobs2 = dual ? collectJobs2("cfg-job-", total) : null;
+    }
   }
   Sound.ensure();
   Sound.startBgm();
+  lastLocalConfig = { total, ai_count: ai, mode, jobs, jobs2, random_jobs: randomJobs, dual, start_lives: lives, start_bullets: bullets };
   const d = await api("/api/new", {
     method: "POST",
-    body: JSON.stringify({ total, ai_count: ai, mode, jobs, jobs2, random_jobs: randomJobs, start_lives: lives, start_bullets: bullets }),
+    body: JSON.stringify({ total, ai_count: ai, mode, jobs, jobs2, random_jobs: randomJobs, dual, start_lives: lives, start_bullets: bullets }),
   });
   if (!d.error) $("#setup").classList.add("hidden");
   apply(d);
@@ -938,15 +1076,23 @@ async function createRoomNew() {
     seats.push(s ? s.value : "ai");
   }
   let mode = "basic", randomJobs = false, jobs = null, jobs2 = null;
-  if (currentMode === "single") { mode = "occupation"; randomJobs = true; }
-  else if (currentMode === "dual") {
+  const dual = currentMode === "dual";
+  const random = (currentMode === "single" || currentMode === "dual")
+    && document.getElementById("cfg-random").checked;
+  if (currentMode === "single" || currentMode === "dual") {
     mode = "occupation";
-    jobs = collectJobs("cfg-job-", total);
-    jobs2 = collectJobs2("cfg-job-", total);
+    if (random) {
+      randomJobs = true;
+      jobs = null;
+      jobs2 = null;
+    } else {
+      jobs = collectJobs("cfg-job-", total);
+      jobs2 = dual ? collectJobs2("cfg-job-", total) : null;
+    }
   }
   Sound.ensure();
   Sound.startBgm();
-  const body = { host_name: host, total, seats, mode, jobs, jobs2, random_jobs: randomJobs, start_lives: lives, start_bullets: bullets };
+  const body = { host_name: host, total, seats, mode, jobs, jobs2, random_jobs: randomJobs, dual, start_lives: lives, start_bullets: bullets };
   const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
   if (d.error) { showOnlineError(d.error); return; }
   S.seat = d.seat;
@@ -1249,9 +1395,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#add-second").onclick = addSecondCard;
   $("#cancel-second").onclick = cancelSecond;
   $("#prophet-activate").onclick = activateProphet;
-  $("#review-open").onclick = openReview;
+  $("#btn-review").onclick = () => openReview();
+  $("#btn-home").onclick = () => goHome();
+  $("#btn-rematch").onclick = () => rematchOrRestart();
   $("#review-close").onclick = closeReview;
   $("#review-save").onclick = saveReview;
+  $("#review-home-close").onclick = () => $("#review-home").classList.add("hidden");
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#codex-open").onclick = () => window.open("/codex.html", "_blank");
   $("#room-copy").onclick = () => {
@@ -1276,14 +1425,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#config-create").onclick = createRoomNew;
   $("#circle-bgm").onclick = () => { showBgmPanel(); Sound.click(); };
   $("#bgm-back").onclick = () => { renderHome(); Sound.click(); };
-  $("#circle-review").onclick = () => { $("#setup").classList.add("hidden"); openReview(); Sound.click(); };
+  $("#circle-review").onclick = () => { $("#setup").classList.add("hidden"); openReviewHome(); Sound.click(); };
   $("#circle-bg").onclick = () => { cycleBackground(); Sound.click(); };
   $("#bgm-upload").onclick = uploadBgm;
   $("#config-body").addEventListener("change", (e) => {
     if (e.target && e.target.id === "cfg-total") {
       const total = clampInt(e.target.value, 2, 8);
       if (scope === "online") renderSeatConfig(total);
-      if (currentMode === "dual") renderCfgJobs();
+      if (currentMode === "single" || currentMode === "dual") renderCfgJobs();
+    }
+    if (e.target && e.target.id === "cfg-random") {
+      $("#cfg-jobs").classList.toggle("hidden", e.target.checked);
+      if (!e.target.checked) renderCfgJobs();
     }
   });
   fetchBgm();

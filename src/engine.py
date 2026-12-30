@@ -58,7 +58,8 @@ JOB_NAMES = {
 }
 
 # 名人交换职业时，随职业一起转移的职业专属资源
-JOB_RESOURCE_FIELDS = ("extra", "clear_used", "gluttony_absorbed")
+JOB_RESOURCE_FIELDS = ("extra", "clear_used", "gluttony_absorbed",
+                       "bullet_streak", "prophet_ready")
 
 # 双枪可以双出的“单手手势”
 SINGLE_HAND = {GUN, LURE, PUNCH, INTIMIDATE, JOKER}
@@ -78,12 +79,16 @@ def job_display(p):
     return "+".join(names) if names else "无"
 
 
-def _lose_life(p, log, reason):
+def _lose_life(p, log, reason, killer=None):
+    if not p.alive:
+        return
     if p.lives > 0:
         p.lives -= 1
         log.append(f"【{p.name}】{reason}，失去 1 条命（剩余 {p.lives} 条）。")
     if p.lives <= 0:
         p.alive = False
+        p.death_cause = reason
+        p.killed_by = killer
         log.append(f"【{p.name}】出局。")
 
 
@@ -111,13 +116,16 @@ class Player:
                  "job", "job2", "extra", "greedy_streak", "arrogant_success",
                  "rage", "clear_used", "loan_used", "gluttony_absorbed",
                  "ginseng_counts", "bullet_streak", "prophet_ready",
-                 "prophet_active", "prev_gun", "lives")
+                 "prophet_active", "prev_gun", "lives",
+                 "death_cause", "killed_by")
 
     def __init__(self, idx, name, job=JOB_NONE, job2=JOB_NONE):
         self.idx = idx
         self.name = name
         self.alive = True
         self.lives = 1
+        self.death_cause = ""
+        self.killed_by = None
         self.bullets = 0
         self.injury = 0
         self.fear = 0
@@ -147,6 +155,8 @@ class Player:
             "name": self.name,
             "alive": self.alive,
             "lives": self.lives,
+            "death_cause": self.death_cause,
+            "killed_by": self.killed_by,
             "bullets": self.bullets,
             "injury": self.injury,
             "fear": self.fear,
@@ -483,7 +493,8 @@ def _apply_ginseng(state, log, *op_lists):
                 f"（对 {state.players[target].name} 第 {counts[target]} 次）。")
             if counts[target] >= 3:
                 _lose_life(op, log,
-                           f"累计对 {state.players[target].name} 操作成功 3 次，反噬")
+                           f"累计对 {state.players[target].name} 操作成功 3 次，反噬",
+                           killer=state.players[target].name)
                 if op.alive:
                     counts[target] = 0
 
@@ -689,7 +700,8 @@ def resolve_turn(state, moves):
                 for g in five:
                     gun_hits.append((g.player, target_idx))
                 log.append(f"【{t.name}】胆小鬼的盾被 5 发枪击破，命中。")
-                _lose_life(t, log, "被 5 发枪破盾命中")
+                killers = "、".join(state.players[g.player].name for g in five)
+                _lose_life(t, log, "被 5 发枪破盾命中", killer=killers)
             else:
                 log.append(f"【{t.name}】胆小鬼的盾挡下全部 1/2 发枪。")
             continue
@@ -700,7 +712,7 @@ def resolve_turn(state, moves):
             log.append(f"【{t.name}】被 {len(glist)} 人同时瞄准（{shooters}），每发都算命中。")
             for g in glist:
                 if t.alive:
-                    _lose_life(t, log, "被枪命中")
+                    _lose_life(t, log, "被枪命中", killer=shooters)
         else:
             rec = glist[0]
             shooter = state.players[rec.player].name
@@ -712,7 +724,7 @@ def resolve_turn(state, moves):
                     log.append(f"【{t.name}】的盾被 {rec.card.bullets} 发枪击破，命中。")
                 else:
                     log.append(f"【{t.name}】被 {shooter} 的 {rec.card.bullets} 发枪命中。")
-                _lose_life(t, log, "被枪命中")
+                _lose_life(t, log, "被枪命中", killer=shooter)
     for p in state.players:
         if p.alive and has_job(p, GLUTTONY) and p.gluttony_absorbed >= 9:
             _lose_life(p, log, "暴食吸收达到 9 颗，自爆")

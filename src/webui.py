@@ -114,13 +114,20 @@ def first_alive_human_local():
 
 
 def new_local_room(ai_count, total, mode="basic", jobs=None, jobs2=None,
-                   random_jobs=False, start_lives=1, start_bullets=0):
+                   random_jobs=False, dual=False, start_lives=1, start_bullets=0):
     global GAME, SEAT_TYPES, PENDING, CHOOSER, DEFERRED_PROPHETS, LOCAL_MODE, LOCAL_JOBS, LOCAL_JOBS2
     total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
     ai_count = max(0, min(total - 1, int(ai_count)))
     if random_jobs:
-        jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
-        jobs2 = [JOB_NONE] * total
+        if dual:
+            jobs, jobs2 = [], []
+            for _ in range(total):
+                j1, j2 = random.sample(JOB_CHOICES, 2)
+                jobs.append(j1)
+                jobs2.append(j2)
+        else:
+            jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
+            jobs2 = [JOB_NONE] * total
     elif jobs is None:
         jobs = [JOB_NONE] * total
     if jobs2 is None:
@@ -335,13 +342,21 @@ def _seat_dict(typ, name):
 
 
 def room_create(host_name, total, seat_specs, mode="basic", jobs=None,
-                jobs2=None, random_jobs=False, start_lives=1, start_bullets=0):
+                jobs2=None, random_jobs=False, dual=False,
+                start_lives=1, start_bullets=0):
     ROOM["status"] = "lobby"
     ROOM["game"] = None
     ROOM["pending"] = {}
     if random_jobs:
-        jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
-        jobs2 = [JOB_NONE] * total
+        if dual:
+            jobs, jobs2 = [], []
+            for _ in range(total):
+                j1, j2 = random.sample(JOB_CHOICES, 2)
+                jobs.append(j1)
+                jobs2.append(j2)
+        else:
+            jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
+            jobs2 = [JOB_NONE] * total
     elif jobs is None:
         jobs = [JOB_NONE] * total
     if jobs2 is None:
@@ -667,6 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                                jobs=body.get("jobs"),
                                jobs2=body.get("jobs2"),
                                random_jobs=bool(body.get("random_jobs")),
+                               dual=bool(body.get("dual")),
                                start_lives=body.get("start_lives", 1),
                                start_bullets=body.get("start_bullets", 0))
                 self._send_json(local_payload())
@@ -808,6 +824,7 @@ class Handler(BaseHTTPRequestHandler):
         jobs2 = body.get("jobs2") or [JOB_NONE] * total
         room_create(host_name, total, seat_specs, mode=mode, jobs=jobs, jobs2=jobs2,
                     random_jobs=bool(body.get("random_jobs")),
+                    dual=bool(body.get("dual")),
                     start_lives=body.get("start_lives", 1),
                     start_bullets=body.get("start_bullets", 0))
         self._send_json({"seat": 0, "token": ROOM["seats"][0]["token"], **room_payload(0)})
