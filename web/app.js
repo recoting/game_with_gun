@@ -678,7 +678,7 @@ function cancelSecond() {
 /* ---------- 图鉴 ---------- */
 
 async function openCodex() {
-  if (!S.codex) S.codex = await api("/api/codex");
+  if (!S.codex) S.codex = await api("/api/codex?t=" + Date.now());
   $("#codex").classList.remove("hidden");
   renderCodex("jobs");
 }

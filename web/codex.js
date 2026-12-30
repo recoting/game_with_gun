@@ -66,6 +66,6 @@ window.saveStory = async (jobId) => {
 document.addEventListener("DOMContentLoaded", async () => {
   $("#tab-jobs").onclick = () => render("jobs");
   $("#tab-gestures").onclick = () => render("gestures");
-  CODEX = await api("/api/codex");
+  CODEX = await api("/api/codex?t=" + Date.now());
   render("jobs");
 });
