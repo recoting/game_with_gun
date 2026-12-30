@@ -729,8 +729,8 @@ def resolve_turn(state, moves):
                     f"的 {gesture_name(op.card.gesture)} 转给 {state.players[new_target].name}。")
 
     # 8.1 子弹（贪婪按连续次数计；所得先还债）
-    bullets_added = 0
     played_bullet = set()
+    gross_by_player = {}
     for rec in recs:
         if rec.status == "valid" and not rec.cancelled and rec.card.gesture == BULLET:
             played_bullet.add(rec.player)
@@ -754,6 +754,7 @@ def resolve_turn(state, moves):
         if rec.status == "valid" and not rec.cancelled and rec.card.gesture == BULLET:
             p = state.players[rec.player]
             gain = p.greedy_streak if p.job == GREEDY else 1
+            gross_by_player[p.idx] = gross_by_player.get(p.idx, 0) + gain
             if p.debt > 0:
                 paid = min(p.debt, gain)
                 p.debt -= paid
@@ -761,8 +762,8 @@ def resolve_turn(state, moves):
             else:
                 add = gain
             p.bullets += add
-            bullets_added += add
             log.append(f"【{p.name}】获得 {gain} 颗子弹（实得 {add}，共 {p.bullets} 颗）。")
+    total_gross = sum(gross_by_player.values())
 
     # 8.2 借贷
     for rec in recs:
@@ -770,7 +771,7 @@ def resolve_turn(state, moves):
             p = state.players[rec.player]
             p.bullets += 2
             p.debt += 2
-            bullets_added += 2
+            total_gross += 2
             log.append(f"【{p.name}】借贷 +2 弹（欠 {p.debt} 弹）。")
 
     # 8.2·5 育种者（借贷之后、清空之前）
@@ -779,11 +780,10 @@ def resolve_turn(state, moves):
                 and rec.card.gesture == BULLET
                 and state.players[rec.player].job == BREEDER):
             p = state.players[rec.player]
-            gain = bullets_added - 1
+            gain = total_gross - 1
             if gain > 0:
                 p.bullets += gain
                 log.append(f"【{p.name}】育种者收获全场新增子弹 {gain} 颗（不含自己那 1 颗）。")
-                bullets_added += gain
             else:
                 log.append(f"【{p.name}】育种者本回合无额外收获。")
 

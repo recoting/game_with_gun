@@ -97,6 +97,23 @@ class BreederTests(unittest.TestCase):
         # 自己那 1 颗 +（全场新增 3 - 自己 1）= 3
         self.assertEqual(g.players[0].bullets, 3)
 
+    def test_two_breeders_get_same_bonus(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[BREEDER, BREEDER, JOB_NONE], mode="occupation")
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        # 两个育种者都只收获 2（全场 3 - 自己 1），不应因结算顺序变成 4
+        self.assertEqual(g.players[0].bullets, 3)
+        self.assertEqual(g.players[1].bullets, 3)
+        self.assertEqual(g.players[2].bullets, 1)
+
+    def test_breeder_in_debt_still_gains_others(self):
+        g = gs([BREEDER, JOB_NONE, JOB_NONE])
+        g.players[0].debt = 1
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        # 自己 1 颗先还债（净 0），奖励 = 全场 3 - 自己 1 = 2
+        self.assertEqual(g.players[0].bullets, 2)
+        self.assertEqual(g.players[0].debt, 0)
+
 
 class GreedyTests(unittest.TestCase):
     def test_streak_growth(self):
