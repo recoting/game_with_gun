@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote, unquote
 
 from engine import (GameState, Move, Card, resolve_turn, classify_move, legal_summary,
-                    MIN_PLAYERS, MAX_PLAYERS, JOB_NONE, JOB_NAMES)
+                    MIN_PLAYERS, MAX_PLAYERS, JOB_NONE, JOB_NAMES, PROPHET)
 from bots import bot_choose
 from gestures import GESTURES
 from codex import codex_payload, save_story
@@ -45,6 +45,7 @@ GAME = None
 SEAT_TYPES = []
 PENDING = {}
 CHOOSER = None
+DEFERRED_PROPHETS = set()
 SERVER_PORT = 8765
 LOCAL_MODE = "basic"
 LOCAL_JOBS = []
@@ -57,6 +58,7 @@ ROOM = {
     "pending": {},
     "mode": "basic",
     "jobs": [],
+    "prophet_seat": None,
 }
 
 
@@ -104,7 +106,7 @@ def first_alive_human_local():
 
 
 def new_local_room(ai_count, total, mode="basic", jobs=None):
-    global GAME, SEAT_TYPES, PENDING, CHOOSER, LOCAL_MODE, LOCAL_JOBS
+    global GAME, SEAT_TYPES, PENDING, CHOOSER, DEFERRED_PROPHETS, LOCAL_MODE, LOCAL_JOBS
     total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
     ai_count = max(0, min(total - 1, int(ai_count)))
     if jobs is None:
@@ -124,6 +126,7 @@ def new_local_room(ai_count, total, mode="basic", jobs=None):
     LOCAL_MODE = mode
     LOCAL_JOBS = jobs
     PENDING = {}
+    DEFERRED_PROPHETS = set()
     CHOOSER = first_alive_human_local()
 
 
@@ -135,10 +138,38 @@ def _legal_for(state, seat):
                          "dual_gun": ls["dual_gun"], "single_hand": ls["single_hand"]}
 
 
+def _pending_peek(state, pending, viewer, limit=2):
+    """给先知的“其他人已亮牌”情报：从已收牌里取最多 limit 张。"""
+    out = []
+    for seat, mv in pending.items():
+        if seat == viewer or len(out) >= limit:
+            continue
+        p = state.players[seat]
+        for c in mv.cards:
+            out.append({
+                "player": seat,
+                "name": p.name,
+                "gesture": c.gesture,
+                "target": c.target,
+                "bullets": c.bullets,
+                "redirect": c.redirect,
+            })
+            break
+    return out
+
+
+def _has_active_prophet(state):
+    return any(p.alive and p.prophet_active for p in state.players)
+
+
 def local_payload():
     legal, job_info = [], {"job": JOB_NONE, "job_name": "无", "dual_gun": False, "single_hand": []}
     if GAME is not None and CHOOSER is not None:
         legal, job_info = _legal_for(GAME, CHOOSER)
+    prophet_peek = []
+    if (GAME is not None and CHOOSER is not None
+            and GAME.players[CHOOSER].prophet_active):
+        prophet_peek = _pending_peek(GAME, PENDING, CHOOSER)
     return {
         "mode": "local",
         "game_mode": LOCAL_MODE,
@@ -151,6 +182,7 @@ def local_payload():
         "collected": sorted(PENDING.keys()),
         "legal": legal,
         "job": job_info,
+        "prophet_peek": prophet_peek,
     }
 
 
@@ -180,7 +212,7 @@ def local_auto_finish(start_log, start_reveal):
 
 
 def local_choose(seat, mv):
-    global CHOOSER, PENDING
+    global CHOOSER, PENDING, DEFERRED_PROPHETS
     if GAME is None:
         return {"error": "还没开局。"}
     if GAME.winner is not None:
@@ -194,23 +226,83 @@ def local_choose(seat, mv):
 
     next_human = None
     for i in range(seat + 1, len(SEAT_TYPES)):
-        if SEAT_TYPES[i] == "human" and GAME.players[i].alive:
+        if (SEAT_TYPES[i] == "human" and GAME.players[i].alive
+                and i not in DEFERRED_PROPHETS and i not in PENDING):
             next_human = i
             break
     if next_human is None:
         for idx in range(len(SEAT_TYPES)):
-            if SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive:
+            if (SEAT_TYPES[idx] == "human" and GAME.players[idx].alive
+                    and idx not in DEFERRED_PROPHETS and idx not in PENDING):
+                next_human = idx
+                break
+    if next_human is None and DEFERRED_PROPHETS:
+        # 其他真人都已出牌：预收电脑，再把回合交给被延后的先知
+        for idx in range(len(SEAT_TYPES)):
+            if (SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive
+                    and idx not in PENDING):
+                bm = bot_choose(GAME, idx)
+                if bm is not None:
+                    PENDING[idx] = bm
+        for i in range(len(SEAT_TYPES)):
+            if (SEAT_TYPES[i] == "human" and GAME.players[i].alive
+                    and i in DEFERRED_PROPHETS and i not in PENDING):
+                next_human = i
+                DEFERRED_PROPHETS.discard(i)
+                break
+    if next_human is not None:
+        CHOOSER = next_human
+    else:
+        for idx in range(len(SEAT_TYPES)):
+            if (SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive
+                    and idx not in PENDING):
                 bm = bot_choose(GAME, idx)
                 if bm is not None:
                     PENDING[idx] = bm
         result = resolve_turn(GAME, PENDING)
         PENDING = {}
+        DEFERRED_PROPHETS = set()
         if (GAME.winner is None
                 and not any(GAME.players[i].alive for i in human_seats_local())):
             local_auto_finish(result["log"], result["reveal"])
         CHOOSER = first_alive_human_local()
-    else:
-        CHOOSER = next_human
+    return local_payload()
+
+
+def local_activate_prophet():
+    global CHOOSER, DEFERRED_PROPHETS
+    if GAME is None or CHOOSER is None:
+        return {"error": "现在不能发动先知。"}
+    p = GAME.players[CHOOSER]
+    if p.job != PROPHET or not p.prophet_ready:
+        return {"error": "现在没有可用的先知状态。"}
+    p.prophet_active = True
+    p.prophet_ready = False
+    DEFERRED_PROPHETS.add(CHOOSER)
+
+    next_human = None
+    for i in range(CHOOSER + 1, len(SEAT_TYPES)):
+        if (SEAT_TYPES[i] == "human" and GAME.players[i].alive
+                and i not in DEFERRED_PROPHETS and i not in PENDING):
+            next_human = i
+            break
+    if next_human is None:
+        for i in range(len(SEAT_TYPES)):
+            if (SEAT_TYPES[i] == "human" and GAME.players[i].alive
+                    and i not in DEFERRED_PROPHETS and i not in PENDING
+                    and i != CHOOSER):
+                next_human = i
+                break
+    if next_human is None:
+        for idx in range(len(SEAT_TYPES)):
+            if (SEAT_TYPES[idx] == "ai" and GAME.players[idx].alive
+                    and idx not in PENDING):
+                bm = bot_choose(GAME, idx)
+                if bm is not None:
+                    PENDING[idx] = bm
+        DEFERRED_PROPHETS.discard(CHOOSER)
+        next_human = CHOOSER
+    CHOOSER = next_human
     return local_payload()
 
 
@@ -260,6 +352,12 @@ def room_payload(seat):
     legal, job_info = [], {"job": JOB_NONE, "job_name": "无", "dual_gun": False, "single_hand": []}
     if (ROOM["status"] == "playing" and game is not None and 0 <= seat < len(ROOM["seats"])):
         legal, job_info = _legal_for(game, seat)
+    prophet_peek = []
+    if (ROOM["status"] == "playing" and game is not None
+            and ROOM.get("prophet_seat") == seat
+            and 0 <= seat < len(game.players)
+            and game.players[seat].prophet_active):
+        prophet_peek = _pending_peek(game, ROOM["pending"], seat)
     return {
         "mode": "online",
         "status": ROOM["status"],
@@ -274,6 +372,7 @@ def room_payload(seat):
         "legal": legal,
         "job": job_info,
         "pending": sorted(ROOM["pending"].keys()),
+        "prophet_peek": prophet_peek,
         "port": SERVER_PORT,
         "lan_ips": lan_ips(),
     }
@@ -303,6 +402,7 @@ def room_start():
     ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
+    ROOM["prophet_seat"] = None
     return room_payload(0)
 
 
@@ -313,6 +413,7 @@ def room_rematch():
     ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
+    ROOM["prophet_seat"] = None
     return room_payload(0)
 
 
@@ -357,18 +458,47 @@ def room_choose(seat, mv):
 
     humans = human_seats_online()
     alive_humans = [i for i in humans if game.players[i].alive]
+    prophet_seat = ROOM.get("prophet_seat")
+    if (prophet_seat is not None and prophet_seat in alive_humans
+            and prophet_seat not in ROOM["pending"]):
+        # 等先知之外的所有人都出完牌，先知再选；先把电脑牌收好供其查看
+        if all(i in ROOM["pending"] for i in alive_humans if i != prophet_seat):
+            for i, s in enumerate(ROOM["seats"]):
+                if (s["type"] == "ai" and game.players[i].alive
+                        and i not in ROOM["pending"]):
+                    bm = bot_choose(game, i)
+                    if bm is not None:
+                        ROOM["pending"][i] = bm
+        return room_payload(seat)
     if all(i in ROOM["pending"] for i in alive_humans):
         for i, s in enumerate(ROOM["seats"]):
-            if s["type"] == "ai" and game.players[i].alive:
+            if (s["type"] == "ai" and game.players[i].alive
+                    and i not in ROOM["pending"]):
                 bm = bot_choose(game, i)
                 if bm is not None:
                     ROOM["pending"][i] = bm
         result = resolve_turn(game, ROOM["pending"])
         ROOM["pending"] = {}
+        ROOM["prophet_seat"] = None
         if game.winner is None and not any(game.players[i].alive for i in humans):
             room_auto_finish(result["log"], result["reveal"])
         if game.winner is not None:
             ROOM["status"] = "over"
+    return room_payload(seat)
+
+
+def room_activate_prophet(seat):
+    game = ROOM["game"]
+    if ROOM["status"] != "playing" or game is None:
+        return {"error": "对局还没开始。"}
+    if not game.players[seat].alive:
+        return {"error": "你已出局，正在观战。"}
+    p = game.players[seat]
+    if p.job != PROPHET or not p.prophet_ready:
+        return {"error": "现在没有可用的先知状态。"}
+    p.prophet_active = True
+    p.prophet_ready = False
+    ROOM["prophet_seat"] = seat
     return room_payload(seat)
 
 
@@ -488,6 +618,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(local_payload())
             elif path == "/api/choose":
                 self._local_choose_http()
+            elif path == "/api/prophet/activate":
+                self._local_prophet_http()
             elif path == "/api/room/create":
                 self._room_create_http()
             elif path == "/api/join":
@@ -498,6 +630,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._room_rematch_http()
             elif path == "/api/room/choose":
                 self._room_choose_http()
+            elif path == "/api/room/prophet/activate":
+                self._room_prophet_http()
             elif path == "/api/bgm/upload":
                 self._bgm_upload_http()
             elif path == "/api/codex/story":
@@ -568,11 +702,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "现在没人需要出牌。"})
             return
         body = self._read_body()
+        if body.get("activate_prophet"):
+            self._send_json(local_activate_prophet())
+            return
         mv = self._build_move(CHOOSER, body)
         if mv is None:
             self._send_json({"error": "请先选择一张手势。"})
             return
         self._send_json(local_choose(CHOOSER, mv))
+
+    def _local_prophet_http(self):
+        self._send_json(local_activate_prophet())
+
+    def _room_prophet_http(self):
+        body = self._read_body()
+        seat = seat_of_token(body.get("token"))
+        if seat is None:
+            self._send_json({"error": "会话无效，请重新加入。"})
+            return
+        self._send_json(room_activate_prophet(seat))
 
     def _room_create_http(self):
         body = self._read_body()

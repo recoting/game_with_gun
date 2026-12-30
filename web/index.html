@@ -40,6 +40,10 @@
       <div id="banner" class="banner hidden"></div>
       <h2 id="stage-title">你的出牌</h2>
       <div id="pending-status" class="hint hidden"></div>
+      <div id="prophet-peek" class="prophet-peek hidden">
+        <h3>先知情报：已有其他人亮牌</h3>
+        <div id="prophet-peek-cards"></div>
+      </div>
       <div id="hand" class="hand"></div>
       <div id="pickers" class="pickers hidden">
         <div class="picker-row">
@@ -56,6 +60,7 @@
         </div>
       </div>
       <div class="action-row">
+        <button id="prophet-activate" class="ghost hidden">发动先知状态</button>
         <button id="submit" class="primary" disabled>出牌并揭晓</button>
         <button id="add-second" class="ghost hidden">再选一张</button>
         <button id="cancel-second" class="ghost hidden">取消第二张</button>

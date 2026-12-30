@@ -149,6 +149,26 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 20px 60px; }
 .action-row { margin-top: 16px; display: flex; align-items: center; gap: 12px; }
 .error { color: var(--danger); font-size: 13px; }
 
+.prophet-peek {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+  background: #241f13;
+}
+.prophet-peek h3 { margin: 0 0 8px; font-size: 13px; color: var(--accent); }
+#prophet-peek-cards { display: flex; flex-wrap: wrap; gap: 8px; }
+.peek-card {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+}
+.peek-card .peek-name { font-weight: 700; color: var(--text); }
+
 .banner {
   background: #2b2416;
   border: 1px solid var(--accent);

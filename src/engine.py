@@ -3,7 +3,7 @@
 
 支持两种模式：
 - 基本模式：无职业，就是最初的规则。
-- 职业模式：每人可选一个职业（胆小鬼 / 猎人 / 双枪 / 育种者 / 贪婪 / 瞌睡者 / 傲慢）。
+- 职业模式：每人可选一个职业（共 16 个，编号 1–16）。
 """
 
 from gestures import (
@@ -27,6 +27,15 @@ BREEDER = 4
 GREEDY = 5
 SLEEPER = 6
 ARROGANT = 7
+PHOTOGRAPHER = 8
+VOID = 9
+RAGE = 10
+CELEBRITY = 11
+GLUTTONY = 12
+CLOSER = 13
+GINSENG = 14
+PROPHET = 15
+NIGHTMARE = 16
 
 JOB_NAMES = {
     JOB_NONE: "无",
@@ -37,7 +46,19 @@ JOB_NAMES = {
     GREEDY: "贪婪",
     SLEEPER: "瞌睡者",
     ARROGANT: "傲慢",
+    PHOTOGRAPHER: "拍照师",
+    VOID: "虚空",
+    RAGE: "暴怒",
+    CELEBRITY: "名人",
+    GLUTTONY: "暴食",
+    CLOSER: "封闭者",
+    GINSENG: "人参果",
+    PROPHET: "先知",
+    NIGHTMARE: "噩梦",
 }
+
+# 名人交换职业时，随职业一起转移的职业专属资源
+JOB_RESOURCE_FIELDS = ("extra", "void_clear_used", "gluttony_absorbed")
 
 # 双枪可以双出的“单手手势”
 SINGLE_HAND = {GUN, LURE, PUNCH, INTIMIDATE, JOKER}
@@ -64,7 +85,10 @@ class Card:
 class Player:
     __slots__ = ("idx", "name", "alive", "bullets", "injury", "fear",
                  "debt", "sealed", "photo", "lures", "purify_mark",
-                 "job", "extra", "greedy_streak", "arrogant_success")
+                 "job", "extra", "greedy_streak", "arrogant_success",
+                 "rage", "void_clear_used", "gluttony_absorbed",
+                 "ginseng_count", "bullet_streak", "prophet_ready",
+                 "prophet_active", "prev_gun")
 
     def __init__(self, idx, name, job=JOB_NONE):
         self.idx = idx
@@ -82,6 +106,14 @@ class Player:
         self.extra = 0               # 猎人自备弹夹
         self.greedy_streak = 0        # 贪婪连续出子弹次数
         self.arrogant_success = 0     # 傲慢勾引成功次数
+        self.rage = False             # 暴怒状态（每回合只能出枪）
+        self.void_clear_used = 0      # 虚空已用清空次数
+        self.gluttony_absorbed = 0    # 暴食累计吸收子弹数
+        self.ginseng_count = 0        # 对人参果操作成功次数（按操作者记）
+        self.bullet_streak = 0        # 先知连续亮子弹次数
+        self.prophet_ready = False    # 先知是否获得一次可用状态
+        self.prophet_active = False   # 先知状态本回合是否已发动
+        self.prev_gun = False         # 上一回合是否亮出枪（暴怒用）
 
     def public(self):
         return {
@@ -101,6 +133,12 @@ class Player:
             "extra": self.extra,
             "greedy_streak": self.greedy_streak,
             "arrogant_success": self.arrogant_success,
+            "rage": self.rage,
+            "void_clear_used": self.void_clear_used,
+            "gluttony_absorbed": self.gluttony_absorbed,
+            "ginseng_count": self.ginseng_count,
+            "prophet_ready": self.prophet_ready,
+            "prophet_active": self.prophet_active,
         }
 
 
@@ -219,7 +257,7 @@ def classify_card(state, pid, card, alive=None):
     if g == PHOTO:
         if not _valid_target(state, pid, card.target, alive):
             return "air", "拍照没有合法目标"
-        if p.bullets < 1:
+        if p.job != PHOTOGRAPHER and p.bullets < 1:
             return "air", "无弹出拍照（不炸膛）"
         return "valid", ""
 
@@ -230,12 +268,19 @@ def classify_card(state, pid, card, alive=None):
             return "air", "没有合法目标"
         return "valid", ""
 
+    if g == INTIMIDATE and p.job == NIGHTMARE:
+        return "valid", ""
+
     if g in (INTIMIDATE, CLEAR, PUNCH, SEAL):
         self_ok = (g == PUNCH and card.target == pid and pid in p.lures)
         if not (self_ok or _valid_target(state, pid, card.target, alive)):
             return "air", "没有合法目标"
-        if g == CLEAR and state.clear_used:
-            return "air", "清空全局限 1 次"
+        if g == CLEAR:
+            if p.job == VOID:
+                if p.void_clear_used >= 2:
+                    return "air", "虚空清空次数已用完"
+            elif state.clear_used:
+                return "air", "清空全局限 1 次"
         return "valid", ""
 
     if g == LOAN:
@@ -256,6 +301,8 @@ def classify_move(state, move, alive=None):
     p = state.players[move.player]
     if not p.alive:
         return "air", "已出局"
+    if p.rage and (len(cards) != 1 or cards[0].gesture != GUN):
+        return "air", "暴怒期间只能出枪"
     if not _lure_compliant(p, move):
         return "air", "违背勾引"
     cards = move.cards
@@ -291,18 +338,25 @@ def gen_legal_moves(state, pid):
         if classify_move(state, mv, alive)[0] == "valid":
             singles.append(mv)
 
-    for g in range(1, 13):
-        if g == GUN:
-            for t in opps:
-                for b in (1, 2, 5):
-                    add(Card(g, target=t, bullets=b))
-        elif g == LURE and p.job == ARROGANT:
-            add(Card(g))
-        elif g in TARGET_GESTURES:
-            for t in opps:
-                add(Card(g, target=t))
-        else:
-            add(Card(g))
+    if p.rage:
+        for t in opps:
+            for b in (1, 2, 5):
+                add(Card(GUN, target=t, bullets=b))
+    else:
+        for g in range(1, 13):
+            if g == GUN:
+                for t in opps:
+                    for b in (1, 2, 5):
+                        add(Card(g, target=t, bullets=b))
+            elif g == LURE and p.job == ARROGANT:
+                add(Card(g))
+            elif g == INTIMIDATE and p.job == NIGHTMARE:
+                add(Card(g))
+            elif g in TARGET_GESTURES:
+                for t in opps:
+                    add(Card(g, target=t))
+            else:
+                add(Card(g))
 
     moves = list(singles)
     if p.job == DUAL_GUN:
@@ -367,6 +421,28 @@ class _Rec:
         self.replaced = False
 
 
+def _apply_ginseng(state, log, *op_lists):
+    """人参果：有人对其操作成功 → 操作者 +2 弹；同一操作者累计 3 次即死。"""
+    targets = {p.idx for p in state.players if p.job == GINSENG}
+    if not targets:
+        return
+    for op_list in op_lists:
+        for operator, target in op_list:
+            if target not in targets:
+                continue
+            op = state.players[operator]
+            if not op.alive:
+                continue
+            op.bullets += 2
+            op.ginseng_count += 1
+            log.append(
+                f"【{op.name}】对人参果操作成功，+2 弹"
+                f"（第 {op.ginseng_count} 次）。")
+            if op.ginseng_count >= 3:
+                op.alive = False
+                log.append(f"【{op.name}】累计对人参果操作成功 3 次，反噬即死。")
+
+
 def resolve_turn(state, moves):
     log = []
     alive_now = {p.idx for p in state.players if p.alive}
@@ -413,6 +489,13 @@ def resolve_turn(state, moves):
                 recs.append(rec)
             log.append(f"【{p.name}】违背勾引，出牌视为空气。")
             continue
+        if p.rage and (len(mv.cards) != 1 or mv.cards[0].gesture != GUN):
+            for c in mv.cards:
+                rec = _Rec(idx, c)
+                rec.status, rec.reason = "air", "暴怒期间只能出枪"
+                recs.append(rec)
+            log.append(f"【{p.name}】暴怒期间只能出枪，本回合牌视为空气。")
+            continue
         cards = mv.cards
         for c in mv.cards:
             rec = _Rec(idx, c)
@@ -426,21 +509,63 @@ def resolve_turn(state, moves):
                 rec.status, rec.reason = classify_card(state, idx, c, alive_at_reveal)
             rec.replaced = (p.job == COWARD and c.gesture == SHIELD
                             and others_have_gun.get(idx, False))
-            if rec.status == "explosion":
-                p.alive = False
-                log.append(f"【{p.name}】{rec.reason}，炸膛立死！")
-            elif rec.status == "air":
-                log.append(f"【{p.name}】{rec.reason}，该张视为空气。")
-            else:
-                if c.gesture == GUN:
-                    _pay_gun(p, c.bullets)
-                elif c.gesture == PHOTO:
-                    p.bullets -= 1
-                elif c.gesture == LOAN:
-                    state.loan_used = True
-                elif c.gesture == CLEAR:
-                    state.clear_used = True
             recs.append(rec)
+
+    # 阶段②·5：封闭者 —— 亮出与封闭者完全相同手势（牌名+发数）者，该牌无效
+    closers = [rec for rec in recs
+               if rec.status == "valid"
+               and state.players[rec.player].job == CLOSER]
+    if closers:
+        closer_keys = {(rec.card.gesture, rec.card.bullets) for rec in closers}
+        for rec in recs:
+            if rec.status != "valid":
+                continue
+            if state.players[rec.player].job == CLOSER:
+                continue
+            if (rec.card.gesture, rec.card.bullets) in closer_keys:
+                rec.status = "air"
+                rec.reason = "与封闭者手势相同，效果无效"
+
+    # 支付与死亡（先判炸膛，再处理合法牌）
+    this_turn_gun = set()
+    for rec in recs:
+        p = state.players[rec.player]
+        if rec.status == "explosion":
+            p.alive = False
+            log.append(f"【{p.name}】{rec.reason}，炸膛立死！")
+        elif rec.status == "air":
+            log.append(f"【{p.name}】{rec.reason}，该张视为空气。")
+        else:
+            if rec.card.gesture == GUN:
+                _pay_gun(p, rec.card.bullets)
+                this_turn_gun.add(rec.player)
+            elif rec.card.gesture == PHOTO:
+                if p.job != PHOTOGRAPHER:
+                    p.bullets -= 1
+            elif rec.card.gesture == LOAN:
+                state.loan_used = True
+            elif rec.card.gesture == CLEAR:
+                if p.job == VOID:
+                    p.void_clear_used += 1
+                else:
+                    state.clear_used = True
+
+    # 阶段②·6：暴怒触发（连续两个回合都亮出「枪」）
+    for p in state.players:
+        if (p.alive and p.job == RAGE and p.prev_gun
+                and p.idx in this_turn_gun):
+            for other in state.players:
+                if not other.alive or other.idx == p.idx or other.job == SLEEPER:
+                    continue
+                if other.bullets == 0:
+                    log.append(f"【{other.name}】被暴怒时已是 0 弹，暴怒立即解除。")
+                    continue
+                other.rage = True
+                log.append(f"【{other.name}】被【{p.name}】施加暴怒。")
+            log.append(f"【{p.name}】暴怒：连续两回合亮枪，全场被施压。")
+    for p in state.players:
+        if p.alive:
+            p.prev_gun = p.idx in this_turn_gun
 
     # 阶段③：净化（瞌睡者恒为③累计）
     status_ops = [rec for rec in recs
@@ -506,18 +631,32 @@ def resolve_turn(state, moves):
     for rec in active_guns:
         incoming.setdefault(rec.card.target, []).append(rec)
     deaths = set()
+    gun_hits = []
     for target_idx, glist in incoming.items():
         t = state.players[target_idx]
+        if target_idx in shields and t.job == GLUTTONY:
+            for g in glist:
+                t.bullets += g.card.bullets
+                t.gluttony_absorbed += g.card.bullets
+                log.append(
+                    f"【{t.name}】暴食的盾吸收 {state.players[g.player].name} "
+                    f"的 {g.card.bullets} 发枪，子弹 +{g.card.bullets}"
+                    f"（吸收 {t.gluttony_absorbed}/9）。")
+            continue
         if target_idx in shields and t.job == COWARD:
             five = [g for g in glist if g.card.bullets == 5]
             if five:
                 deaths.add(target_idx)
+                for g in five:
+                    gun_hits.append((g.player, target_idx))
                 log.append(f"【{t.name}】胆小鬼的盾被 5 发枪击破，命中即死。")
             else:
                 log.append(f"【{t.name}】胆小鬼的盾挡下全部 1/2 发枪。")
             continue
         if len(glist) >= 2:
             deaths.add(target_idx)
+            for g in glist:
+                gun_hits.append((g.player, target_idx))
             shooters = "、".join(state.players[g.player].name for g in glist)
             log.append(f"【{t.name}】被 {len(glist)} 人同时瞄准（{shooters}），无论出多少发都必死。")
         else:
@@ -527,10 +666,15 @@ def resolve_turn(state, moves):
                 log.append(f"【{t.name}】出盾，挡下 {shooter} 的 {rec.card.bullets} 发枪。")
             else:
                 deaths.add(target_idx)
+                gun_hits.append((rec.player, target_idx))
                 if target_idx in shields:
                     log.append(f"【{t.name}】的盾被 {rec.card.bullets} 发枪击破，命中即死。")
                 else:
                     log.append(f"【{t.name}】被 {shooter} 的 {rec.card.bullets} 发枪命中，死亡。")
+    for p in state.players:
+        if p.alive and p.job == GLUTTONY and p.gluttony_absorbed >= 9:
+            deaths.add(p.idx)
+            log.append(f"【{p.name}】暴食吸收达到 9 颗，自爆身亡。")
     for idx in deaths:
         state.players[idx].alive = False
 
@@ -566,6 +710,7 @@ def resolve_turn(state, moves):
     active_ops = [rec for rec in recs
                   if rec.status == "valid" and not rec.cancelled
                   and rec.card.gesture in STATUS_GESTURES]
+    joker_transfers = []
     for jrec in jokers:
         jp = state.players[jrec.player]
         if jp.job == SLEEPER:
@@ -578,6 +723,7 @@ def resolve_turn(state, moves):
                         or new_target == jrec.player):
                     new_target = op.player
                 op.card.target = new_target
+                joker_transfers.append((jrec.player, new_target))
                 log.append(
                     f"【{jp.name}】joker 转嫁：把 {state.players[op.player].name} "
                     f"的 {gesture_name(op.card.gesture)} 转给 {state.players[new_target].name}。")
@@ -595,6 +741,15 @@ def resolve_turn(state, moves):
             p.greedy_streak += 1
         elif p.job == GREEDY:
             p.greedy_streak = 0
+        if p.job == PROPHET:
+            if p.idx in played_bullet:
+                p.bullet_streak += 1
+                if p.bullet_streak >= 2:
+                    p.prophet_ready = True
+                    p.bullet_streak = 0
+                    log.append(f"【{p.name}】先知连续两回合亮子弹，获得一次先知状态。")
+            else:
+                p.bullet_streak = 0
     for rec in recs:
         if rec.status == "valid" and not rec.cancelled and rec.card.gesture == BULLET:
             p = state.players[rec.player]
@@ -624,33 +779,64 @@ def resolve_turn(state, moves):
                 and rec.card.gesture == BULLET
                 and state.players[rec.player].job == BREEDER):
             p = state.players[rec.player]
-            p.bullets += bullets_added
-            log.append(f"【{p.name}】育种者收获全场新增子弹 {bullets_added} 颗。")
-            bullets_added += bullets_added
+            gain = bullets_added - 1
+            if gain > 0:
+                p.bullets += gain
+                log.append(f"【{p.name}】育种者收获全场新增子弹 {gain} 颗（不含自己那 1 颗）。")
+                bullets_added += gain
+            else:
+                log.append(f"【{p.name}】育种者本回合无额外收获。")
 
     # 8.3 清空（在借贷/育种者之后；可清猎人的自备弹夹）
+    clear_hits = []
     for rec in recs:
         if rec.status == "valid" and not rec.cancelled and rec.card.gesture == CLEAR:
             t = state.players[rec.card.target]
             if t.job == SLEEPER:
                 log.append(f"【{t.name}】瞌睡者免疫清空。")
                 continue
+            if t.job == VOID:
+                log.append(f"【{t.name}】虚空免疫清空。")
+                continue
+            had = t.bullets > 0 or (t.job == HUNTER and t.extra > 0)
             t.bullets = 0
             if t.job == HUNTER:
                 t.extra = 0
+            if t.rage:
+                t.rage = False
+                log.append(f"【{t.name}】暴怒因被清空而解除。")
+            if had:
+                clear_hits.append((state.players[rec.player].idx, t.idx))
             log.append(f"【{state.players[rec.player].name}】清空了【{t.name}】的全部子弹。")
 
     # 8.4 状态：恐吓（瞌睡者不免疫）
+    intimidate_hits = []
+    purify_played = {rec.player for rec in recs
+                     if rec.status == "valid" and not rec.cancelled
+                     and rec.card.gesture == PURIFY}
     for rec in recs:
-        if rec.status == "valid" and not rec.cancelled and rec.card.gesture == INTIMIDATE:
-            t = state.players[rec.card.target]
-            if t.alive and rec.card.target in shields:
-                t.fear += 1
-                log.append(f"【{t.name}】出盾被恐吓，恐惧 +1（共 {t.fear} 层）。")
-            else:
-                log.append(f"【{state.players[rec.player].name}】的恐吓落空。")
+        if rec.status != "valid" or rec.cancelled or rec.card.gesture != INTIMIDATE:
+            continue
+        p = state.players[rec.player]
+        if p.job == NIGHTMARE:
+            for t in state.players:
+                if not t.alive or t.idx == rec.player:
+                    continue
+                if t.idx in shields or t.idx in purify_played:
+                    t.fear += 1
+                    intimidate_hits.append((rec.player, t.idx))
+                    log.append(f"【{t.name}】被噩梦的恐吓命中，恐惧 +1（共 {t.fear} 层）。")
+            continue
+        t = state.players[rec.card.target]
+        if t.alive and rec.card.target in shields:
+            t.fear += 1
+            intimidate_hits.append((rec.player, t.idx))
+            log.append(f"【{t.name}】出盾被恐吓，恐惧 +1（共 {t.fear} 层）。")
+        else:
+            log.append(f"【{p.name}】的恐吓落空。")
 
     # 8.5 拳头
+    punch_hits = []
     for rec in recs:
         if rec.status == "valid" and not rec.cancelled and rec.card.gesture == PUNCH:
             t = state.players[rec.card.target]
@@ -662,6 +848,7 @@ def resolve_turn(state, moves):
                 log.append(f"【{p.name}】拳头打中盾，伤势反弹给自己（{p.injury} 层）。")
             else:
                 t.injury += 1
+                punch_hits.append((p.idx, t.idx))
                 log.append(f"【{t.name}】被拳头打中，伤势 +1（共 {t.injury} 层）。")
 
     # 8.6 挂标记：先清旧勾引，再挂新勾引 / 封印 / 拍照
@@ -673,6 +860,9 @@ def resolve_turn(state, moves):
 
     played_purify = {rec.player for rec in recs
                      if rec.status == "valid" and rec.card.gesture == PURIFY}
+    lure_hits = []
+    seal_hits = []
+    photo_hits = []
 
     for rec in recs:
         if rec.status != "valid" or rec.cancelled or rec.card.gesture != LURE:
@@ -698,6 +888,7 @@ def resolve_turn(state, moves):
                     state.players[t].purify_mark = False
                 else:
                     state.players[t].lures.add(p.idx)
+                    lure_hits.append((p.idx, t))
             continue
         t = state.players[rec.card.target]
         if not t.alive or t.job == SLEEPER:
@@ -707,6 +898,7 @@ def resolve_turn(state, moves):
             log.append(f"【{t.name}】用净化标记抵消了【{p.name}】的勾引。")
         else:
             t.lures.add(p.idx)
+            lure_hits.append((p.idx, t.idx))
             log.append(f"【{t.name}】被【{p.name}】勾引。")
 
     for rec in recs:
@@ -721,6 +913,7 @@ def resolve_turn(state, moves):
                 log.append(f"【{state.players[rec.player].name}】的封印与拍照不可共存，落空。")
             else:
                 t.sealed.add(tgest)
+                seal_hits.append((state.players[rec.player].idx, t.idx))
                 log.append(f"【{t.name}】被封印了【{gesture_name(tgest)}】，此后不可再出。")
 
     for rec in recs:
@@ -733,7 +926,12 @@ def resolve_turn(state, moves):
             else:
                 tgest = rec_by_player[rec.card.target][0].card.gesture
                 t.photo = tgest
+                photo_hits.append((state.players[rec.player].idx, t.idx))
                 log.append(f"【{t.name}】被拍照锁定为【{gesture_name(tgest)}】。")
+
+    # 8.7 人参果：对人参果操作成功 → 操作者 +2 弹；累计 3 次即死
+    _apply_ginseng(state, log, gun_hits, joker_transfers, clear_hits,
+                   intimidate_hits, punch_hits, seal_hits, photo_hits, lure_hits)
 
     # 阶段⑨：累计与胜负；猎人自备弹夹补充
     turn_no = state.round
@@ -742,14 +940,41 @@ def resolve_turn(state, moves):
             if p.injury >= INJURY_DEATH:
                 p.alive = False
                 log.append(f"【{p.name}】伤势达到 {INJURY_DEATH} 层，死亡。")
-            elif p.fear >= FEAR_DEATH:
+            elif p.fear >= FEAR_DEATH and p.job != NIGHTMARE:
                 p.alive = False
                 log.append(f"【{p.name}】恐惧达到 {FEAR_DEATH} 层，死亡。")
+
+    # 阶段⑨·5：名人换职业（每回合都检测；唯一最大弹者才换）
+    alive_jobs = [p for p in state.players if p.alive]
+    celebrities = [p for p in alive_jobs if p.job == CELEBRITY]
+    if len(celebrities) == 1:
+        celeb = celebrities[0]
+        max_bullets = max((p.bullets for p in alive_jobs), default=None)
+        max_players = [p for p in alive_jobs if p.bullets == max_bullets]
+        if len(max_players) == 1 and max_players[0].idx != celeb.idx:
+            other = max_players[0]
+            celeb.job, other.job = other.job, celeb.job
+            for field in JOB_RESOURCE_FIELDS:
+                a = getattr(celeb, field)
+                setattr(celeb, field, getattr(other, field))
+                setattr(other, field, a)
+            log.append(
+                f"【{celeb.name}】名人与【{other.name}】交换职业："
+                f"{JOB_NAMES.get(celeb.job)} ↔ {JOB_NAMES.get(other.job)}。")
+
+    for p in state.players:
+        if p.alive and p.rage and p.bullets == 0:
+            p.rage = False
+            log.append(f"【{p.name}】暴怒因子弹为 0 而解除。")
+
     if turn_no % 3 == 0:
         for p in state.players:
             if p.alive and p.job == HUNTER and p.extra < 2:
                 p.extra += 1
                 log.append(f"【{p.name}】猎人自备弹夹 +1（{p.extra}/2）。")
+
+    for p in state.players:
+        p.prophet_active = False
 
     survivors = [p for p in state.players if p.alive]
     if len(survivors) == 1:

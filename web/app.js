@@ -24,11 +24,16 @@ const S = {
   pendingCards: [],
   codex: null,
   pollTimer: null,
+  prophet_peek: [],
 };
 
 const $ = (sel) => document.querySelector(sel);
 let bgmAudio = null;
-const JOBS = { 0: "无", 1: "胆小鬼", 2: "猎人", 3: "双枪", 4: "育种者", 5: "贪婪", 6: "瞌睡者", 7: "傲慢" };
+const JOBS = {
+  0: "无", 1: "胆小鬼", 2: "猎人", 3: "双枪", 4: "育种者", 5: "贪婪",
+  6: "瞌睡者", 7: "傲慢", 8: "拍照师", 9: "虚空", 10: "暴怒",
+  11: "名人", 12: "暴食", 13: "封闭者", 14: "人参果", 15: "先知", 16: "噩梦",
+};
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
@@ -207,6 +212,7 @@ function apply(d, keepSel = false) {
   S.chooser = d.chooser;
   S.chooser_name = d.chooser_name;
   S.collected = d.collected || [];
+  S.prophet_peek = d.prophet_peek || [];
   if (d.job != null) S.job = d.job;
 
   if (d.mode === "online") {
@@ -340,6 +346,12 @@ function renderPlayers() {
     if (p.photo != null) marks.push("拍照锁：" + gestureMeta(p.photo).name);
     if (p.lures.length) marks.push("被勾引");
     if (p.purify_mark) marks.push("净化标记");
+    if (p.rage) marks.push("暴怒");
+    if (p.prophet_ready) marks.push("先知待发");
+    if (p.prophet_active) marks.push("先知发动");
+    if (p.gluttony_absorbed) marks.push("吸收 " + p.gluttony_absorbed + "/9");
+    if (p.void_clear_used) marks.push("清空 " + p.void_clear_used + "/2");
+    if (p.ginseng_count) marks.push("对参 " + p.ginseng_count + "/3");
     let kind = "真人";
     if (S.mode === "local") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
     else if (S.mode === "online") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
@@ -400,14 +412,20 @@ function renderStageLocal() {
     $("#cover-title").textContent = `轮到 ${S.chooser_name} 出牌`;
     $("#hand").innerHTML = "";
     $("#pickers").classList.add("hidden");
+    $("#prophet-peek").classList.add("hidden");
+    $("#prophet-activate").classList.add("hidden");
   } else {
     cover.classList.add("hidden");
     if (showHand) {
       renderHand();
       renderPickers();
+      renderProphetPanel();
+      renderProphetButton();
     } else {
       $("#hand").innerHTML = "";
       $("#pickers").classList.add("hidden");
+      $("#prophet-peek").classList.add("hidden");
+      $("#prophet-activate").classList.add("hidden");
     }
   }
   renderSubmit();
@@ -422,6 +440,8 @@ function renderStageOnline() {
     pending.classList.add("hidden");
     $("#hand").innerHTML = "";
     $("#pickers").classList.add("hidden");
+    $("#prophet-peek").classList.add("hidden");
+    $("#prophet-activate").classList.add("hidden");
     renderSubmit();
     return;
   }
@@ -430,6 +450,8 @@ function renderStageOnline() {
     pending.classList.add("hidden");
     $("#hand").innerHTML = "";
     $("#pickers").classList.add("hidden");
+    $("#prophet-peek").classList.add("hidden");
+    $("#prophet-activate").classList.add("hidden");
     renderSubmit();
     return;
   }
@@ -442,6 +464,8 @@ function renderStageOnline() {
     : "等待所有玩家出牌…";
   renderHand();
   renderPickers();
+  renderProphetPanel();
+  renderProphetButton();
   renderSubmit();
 }
 
@@ -512,6 +536,59 @@ function renderPickers() {
 window.pickTarget = (t) => { S.sel.target = t; Sound.click(); renderPickers(); renderSubmit(); };
 window.pickBullets = (b) => { S.sel.bullets = b; Sound.click(); renderPickers(); renderSubmit(); };
 window.pickRedirect = (r) => { S.sel.redirect = r; Sound.click(); renderPickers(); renderSubmit(); };
+
+function renderProphetPanel() {
+  const panel = $("#prophet-peek");
+  if (!S.prophet_peek || !S.prophet_peek.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  $("#prophet-peek-cards").innerHTML = S.prophet_peek.map((c) => {
+    const meta = gestureMeta(c.gesture);
+    const target = c.target != null
+      ? " → " + escapeHtml(S.state.players[c.target].name)
+      : "";
+    const bullets = c.bullets != null ? `（${c.bullets} 发）` : "";
+    return `
+      <div class="peek-card">
+        <span class="peek-name">${escapeHtml(c.name)}</span>
+        <span>#${c.gesture} ${escapeHtml(meta.name)}${bullets}${target}</span>
+      </div>`;
+  }).join("");
+}
+
+function renderProphetButton() {
+  const btn = $("#prophet-activate");
+  if (!S.state) {
+    btn.classList.add("hidden");
+    return;
+  }
+  const seat = S.mode === "local" ? S.chooser : S.seat;
+  const p = seat != null ? S.state.players[seat] : null;
+  if (p && p.alive && p.prophet_ready && !p.prophet_active) {
+    btn.classList.remove("hidden");
+  } else {
+    btn.classList.add("hidden");
+  }
+}
+
+async function activateProphet() {
+  let d;
+  if (S.mode === "online") {
+    d = await api("/api/room/prophet/activate", {
+      method: "POST",
+      body: JSON.stringify({ token: S.token }),
+    });
+  } else {
+    d = await api("/api/prophet/activate", {
+      method: "POST",
+      body: JSON.stringify({ activate_prophet: true }),
+    });
+  }
+  Sound.click();
+  apply(d);
+}
 
 function selectionComplete() {
   const legal = S.legal.find((l) => l.gesture === S.sel.gesture);
@@ -942,6 +1019,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#cover-open").onclick = openCover;
   $("#add-second").onclick = addSecondCard;
   $("#cancel-second").onclick = cancelSecond;
+  $("#prophet-activate").onclick = activateProphet;
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#codex-open").onclick = () => window.open("/codex.html", "_blank");
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };

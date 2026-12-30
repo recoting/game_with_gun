@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """引擎回归测试：把规则书里的关键裁决都钉住。"""
 
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from engine import GameState, Move, resolve_turn
 from gestures import (
@@ -203,6 +207,27 @@ class SealPhotoLureJokerTests(unittest.TestCase):
         # 甲被自己勾引，只能打自己或净化；出拳头打自己 → 合法，自己受伤
         resolve_turn(g, {0: mv(0, PUNCH, target=0), 1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertEqual(g.players[0].injury, 1)
+
+    def test_joker_redirects_seal_to_new_target(self):
+        g = state()
+        # 甲封印乙，乙 joker 把封印转给丙 → 封印丙的子弹，而不是乙的 joker
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, JOKER, redirect=2), 2: mv(2, BULLET)})
+        self.assertNotIn(JOKER, g.players[1].sealed)
+        self.assertIn(BULLET, g.players[2].sealed)
+
+    def test_joker_chain_redirects_seal(self):
+        g = state()
+        # 封印经历乙→丙→乙，最终封印乙的 joker
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, JOKER, redirect=2), 2: mv(2, JOKER, redirect=1)})
+        self.assertIn(JOKER, g.players[1].sealed)
+        self.assertNotIn(BULLET, g.players[2].sealed)
+
+    def test_joker_redirects_photo_to_new_target(self):
+        g = state(bullets=(1, 0, 0))
+        # 甲拍照乙，乙 joker 把拍照转给丙 → 锁丙的子弹，乙不被锁
+        resolve_turn(g, {0: mv(0, PHOTO, target=1), 1: mv(1, JOKER, redirect=2), 2: mv(2, BULLET)})
+        self.assertIsNone(g.players[1].photo)
+        self.assertEqual(g.players[2].photo, BULLET)
 
 
 class LimitAndPriorityTests(unittest.TestCase):
