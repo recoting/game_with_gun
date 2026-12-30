@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from engine import GameState, Move, resolve_turn
+from engine import GameState, Move, resolve_turn, gen_legal_moves
 from gestures import (
     BULLET, SHIELD, GUN, LURE, PURIFY, INTIMIDATE, CLEAR,
     LOAN, PUNCH, JOKER, SEAL, PHOTO,
@@ -228,6 +228,32 @@ class SealPhotoLureJokerTests(unittest.TestCase):
         resolve_turn(g, {0: mv(0, PHOTO, target=1), 1: mv(1, JOKER, redirect=2), 2: mv(2, BULLET)})
         self.assertIsNone(g.players[1].photo)
         self.assertEqual(g.players[2].photo, BULLET)
+
+    def test_seal_and_photo_same_gesture_only_purify(self):
+        g = state()
+        # 甲封印乙的子弹
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertIn(BULLET, g.players[1].sealed)
+        # 乙已被封子弹，但仍可被拍照锁子弹
+        g.players[0].bullets = 1
+        resolve_turn(g, {0: mv(0, PHOTO, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[1].photo, BULLET)
+        self.assertIn(BULLET, g.players[1].sealed)
+        legal = {c.gesture for m in gen_legal_moves(g, 1) for c in m.cards}
+        self.assertNotIn(BULLET, legal)
+        self.assertIn(PURIFY, legal)
+
+    def test_seal_and_photo_different_gesture_can_play_photo(self):
+        g = state()
+        resolve_turn(g, {0: mv(0, SEAL, target=1), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertIn(BULLET, g.players[1].sealed)
+        g.players[0].bullets = 1
+        resolve_turn(g, {0: mv(0, PHOTO, target=1), 1: mv(1, SHIELD), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[1].photo, SHIELD)
+        legal = {c.gesture for m in gen_legal_moves(g, 1) for c in m.cards}
+        self.assertIn(SHIELD, legal)
+        self.assertIn(PURIFY, legal)
+        self.assertNotIn(BULLET, legal)
 
 
 class LimitAndPriorityTests(unittest.TestCase):

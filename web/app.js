@@ -351,7 +351,14 @@ function renderPlayers() {
     if (p.prophet_active) marks.push("先知发动");
     if (p.gluttony_absorbed) marks.push("吸收 " + p.gluttony_absorbed + "/9");
     if (p.clear_used) marks.push("清空 " + p.clear_used + "/" + (p.job === 9 ? 2 : 1));
-    if (p.ginseng_count) marks.push("对参 " + p.ginseng_count + "/3");
+    if (p.ginseng_counts) {
+      const entries = Object.entries(p.ginseng_counts);
+      if (entries.length) {
+        const parts = entries.map(([t, c]) =>
+          (S.state.players[t] ? S.state.players[t].name : t) + ":" + c);
+        marks.push("对参 " + parts.join("、") + "/3");
+      }
+    }
     let kind = "真人";
     if (S.mode === "local") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
     else if (S.mode === "online") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
@@ -379,6 +386,7 @@ function dots(filled, total) {
 
 function renderBanner() {
   const b = $("#banner");
+  $("#review-open").classList.toggle("hidden", S.state.winner == null);
   if (S.state.winner == null) {
     b.classList.add("hidden");
     return;
@@ -387,6 +395,50 @@ function renderBanner() {
   b.textContent = S.state.winner === "draw"
     ? "平局：全部死亡"
     : S.state.players[S.state.winner].name + " 获胜！";
+}
+
+function openReview() {
+  const body = $("#review-body");
+  const history = (S.state && S.state.history) || [];
+  if (!history.length) {
+    body.innerHTML = "<p>暂无回顾记录。</p>";
+  } else {
+    body.innerHTML = history.map((h) => {
+      const rev = (h.reveal || []).map((r) => {
+        const meta = gestureMeta(r.gesture);
+        const target = r.target != null
+          ? " → " + escapeHtml(S.state.players[r.target].name)
+          : "";
+        const bullets = r.bullets != null ? `（${r.bullets} 发）` : "";
+        return `<span>${escapeHtml(r.name)}：#${r.gesture} ${escapeHtml(meta.name)}${bullets}${target}</span>`;
+      }).join("；");
+      const log = (h.log || []).map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+      return `
+        <div class="review-round">
+          <h3>第 ${h.round} 回合</h3>
+          <div class="review-reveal">${rev || "无揭晓"}</div>
+          <ul class="review-log">${log}</ul>
+        </div>`;
+    }).join("");
+  }
+  $("#review").classList.remove("hidden");
+}
+
+function closeReview() {
+  $("#review").classList.add("hidden");
+}
+
+function saveReview() {
+  const history = (S.state && S.state.history) || [];
+  const text = JSON.stringify(history, null, 2);
+  const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "gunslinger-review-" + (S.state ? S.state.round : 0) + ".json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(a.href);
 }
 
 function renderStageLocal() {
@@ -835,7 +887,8 @@ function renderLocalJobs() {
     const row = document.createElement("div");
     row.className = "setup-row";
     row.innerHTML = `<span class="setup-label">${label}</span>
-      <select id="local-job-${i}">${jobOptionsHtml(0)}</select>`;
+      <select id="local-job-${i}">${jobOptionsHtml(0)}</select>
+      <select id="local-job2-${i}">${jobOptionsHtml(0)}</select>`;
     box.appendChild(row);
   }
 }
@@ -848,7 +901,8 @@ function renderOnlineJobs() {
     const row = document.createElement("div");
     row.className = "setup-row";
     row.innerHTML = `<span class="setup-label">座位 ${i + 1}</span>
-      <select id="online-job-${i}">${jobOptionsHtml(0)}</select>`;
+      <select id="online-job-${i}">${jobOptionsHtml(0)}</select>
+      <select id="online-job2-${i}">${jobOptionsHtml(0)}</select>`;
     box.appendChild(row);
   }
 }
@@ -862,25 +916,50 @@ function collectJobs(prefix, total) {
   return jobs;
 }
 
+function collectJobs2(prefix, total) {
+  const jobs = [];
+  for (let i = 0; i < total; i++) {
+    const el = document.getElementById(prefix + "2-" + i);
+    jobs.push(el ? Number(el.value) : 0);
+  }
+  return jobs;
+}
+
 function syncModeUI() {
   const lm = $("#local-mode").value;
-  $("#local-jobs").classList.toggle("hidden", lm !== "occupation");
-  if (lm === "occupation") renderLocalJobs();
+  const localOcc = lm === "occupation";
+  $("#local-jobs").classList.toggle("hidden", !localOcc);
+  $("#local-random-row").classList.toggle("hidden", !localOcc);
+  if (localOcc) {
+    const random = $("#local-random-jobs").checked;
+    $("#local-jobs").classList.toggle("hidden", random);
+    if (!random) renderLocalJobs();
+  }
   const om = $("#online-mode").value;
-  $("#online-jobs").classList.toggle("hidden", om !== "occupation");
-  if (om === "occupation") renderOnlineJobs();
+  const onlineOcc = om === "occupation";
+  $("#online-jobs").classList.toggle("hidden", !onlineOcc);
+  $("#online-random-row").classList.toggle("hidden", !onlineOcc);
+  if (onlineOcc) {
+    const random = $("#online-random-jobs").checked;
+    $("#online-jobs").classList.toggle("hidden", random);
+    if (!random) renderOnlineJobs();
+  }
 }
 
 async function startLocal() {
   const total = clampInt($("#local-total").value, 2, 8);
   const ai = clampInt($("#local-ai").value, 0, total - 1);
   const mode = $("#local-mode").value;
-  const jobs = mode === "occupation" ? collectJobs("local-job-", total) : null;
+  const randomJobs = mode === "occupation" && $("#local-random-jobs").checked;
+  const jobs = (mode === "occupation" && !randomJobs)
+    ? collectJobs("local-job-", total) : null;
+  const jobs2 = (mode === "occupation" && !randomJobs)
+    ? collectJobs2("local-job-", total) : null;
   Sound.ensure();
   Sound.startBgm();
   const d = await api("/api/new", {
     method: "POST",
-    body: JSON.stringify({ total, ai_count: ai, mode, jobs }),
+    body: JSON.stringify({ total, ai_count: ai, mode, jobs, jobs2, random_jobs: randomJobs }),
   });
   if (!d.error) $("#setup").classList.add("hidden");
   apply(d);
@@ -896,13 +975,19 @@ async function createRoom() {
     const sel = document.getElementById("seat-type-" + i);
     seats.push(sel ? sel.value : "ai");
   }
-  const jobs = mode === "occupation" ? collectJobs("online-job-", total) : null;
+  const randomJobs = mode === "occupation" && $("#online-random-jobs").checked;
+  const jobs = (mode === "occupation" && !randomJobs)
+    ? collectJobs("online-job-", total) : null;
+  const jobs2 = (mode === "occupation" && !randomJobs)
+    ? collectJobs2("online-job-", total) : null;
   const body = {
     host_name: $("#host-name").value,
     total,
     seats,
     mode,
     jobs,
+    jobs2,
+    random_jobs: randomJobs,
   };
   const d = await api("/api/room/create", { method: "POST", body: JSON.stringify(body) });
   if (d.error) { showOnlineError(d.error); return; }
@@ -1020,6 +1105,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#add-second").onclick = addSecondCard;
   $("#cancel-second").onclick = cancelSecond;
   $("#prophet-activate").onclick = activateProphet;
+  $("#review-open").onclick = openReview;
+  $("#review-close").onclick = closeReview;
+  $("#review-save").onclick = saveReview;
   $("#sound-toggle").onclick = () => Sound.toggle();
   $("#codex-open").onclick = () => window.open("/codex.html", "_blank");
   $("#tab-local").onclick = () => { switchTab("local"); Sound.click(); };
@@ -1045,6 +1133,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#local-ai").max = 7;
   $("#local-mode").onchange = () => syncModeUI();
   $("#online-mode").onchange = () => syncModeUI();
+  $("#local-random-jobs").onchange = () => syncModeUI();
+  $("#online-random-jobs").onchange = () => syncModeUI();
   $("#online-total").onchange = () => {
     renderSeatConfig(clampInt($("#online-total").value, 2, 8));
     syncModeUI();

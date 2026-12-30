@@ -265,11 +265,11 @@ class GinsengTests(unittest.TestCase):
         for _ in range(2):
             resolve_turn(g, {0: mv(0, PUNCH, target=1),
                              1: mv(1, BULLET), 2: mv(2, BULLET)})
-        self.assertEqual(g.players[0].ginseng_count, 2)
+        self.assertEqual(g.players[0].ginseng_counts[1], 2)
         self.assertEqual(g.players[0].bullets, 4)
         resolve_turn(g, {0: mv(0, PUNCH, target=1),
                          1: mv(1, BULLET), 2: mv(2, BULLET)})
-        self.assertEqual(g.players[0].ginseng_count, 3)
+        self.assertEqual(g.players[0].ginseng_counts[1], 3)
         self.assertFalse(g.players[0].alive)
 
     def test_clear_counts_as_success(self):
@@ -277,7 +277,19 @@ class GinsengTests(unittest.TestCase):
         resolve_turn(g, {0: mv(0, CLEAR, target=1),
                          1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertEqual(g.players[0].bullets, 2)
-        self.assertEqual(g.players[0].ginseng_count, 1)
+        self.assertEqual(g.players[0].ginseng_counts[1], 1)
+
+    def test_multiple_ginsengs_count_separately(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[JOB_NONE, GINSENG, GINSENG], mode="occupation")
+        for _ in range(2):
+            resolve_turn(g, {0: mv(0, PUNCH, target=1),
+                             1: mv(1, BULLET), 2: mv(2, BULLET)})
+            resolve_turn(g, {0: mv(0, PUNCH, target=2),
+                             1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertTrue(g.players[0].alive)
+        self.assertEqual(g.players[0].ginseng_counts[1], 2)
+        self.assertEqual(g.players[0].ginseng_counts[2], 2)
 
 
 class ProphetTests(unittest.TestCase):
@@ -308,6 +320,28 @@ class NightmareTests(unittest.TestCase):
         g.players[0].fear = 3
         resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertTrue(g.players[0].alive)
+
+
+class DualJobTests(unittest.TestCase):
+    def test_job_name_and_hunter_effect(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[HUNTER, JOB_NONE, JOB_NONE],
+                      jobs2=[VOID, JOB_NONE, JOB_NONE], mode="occupation")
+        self.assertEqual(g.players[0].public()["job_name"], "猎人+虚空")
+        g.players[0].extra = 2
+        resolve_turn(g, {0: mv(0, GUN, target=1, bullets=2),
+                         1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertFalse(g.players[1].alive)
+        self.assertEqual(g.players[0].extra, 0)
+
+    def test_secondary_void_clear_immunity(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[JOB_NONE, JOB_NONE, JOB_NONE],
+                      jobs2=[VOID, JOB_NONE, JOB_NONE], mode="occupation")
+        g.players[0].bullets = 3
+        resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, CLEAR, target=0),
+                         2: mv(2, BULLET)})
+        self.assertEqual(g.players[0].bullets, 4)
 
 
 if __name__ == "__main__":

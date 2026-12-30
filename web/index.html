@@ -38,6 +38,7 @@
 
     <section id="stage" class="hidden">
       <div id="banner" class="banner hidden"></div>
+      <button id="review-open" class="ghost hidden">赛后回顾</button>
       <h2 id="stage-title">你的出牌</h2>
       <div id="pending-status" class="hint hidden"></div>
       <div id="prophet-peek" class="prophet-peek hidden">
@@ -104,6 +105,12 @@
           <input id="local-ai" type="number" min="0" max="7" value="2">
         </div>
         <div id="local-jobs" class="hidden"></div>
+        <div id="local-random-row" class="hidden">
+          <div class="setup-row">
+            <span class="setup-label">随机职业</span>
+            <input type="checkbox" id="local-random-jobs">
+          </div>
+        </div>
         <p class="hint">电脑越少，真人越多，本机会轮流暗选（传屏玩法）。</p>
         <button id="start-game" class="primary">开始对局</button>
       </div>
@@ -127,6 +134,12 @@
           </div>
           <div id="seat-config"></div>
           <div id="online-jobs" class="hidden"></div>
+          <div id="online-random-row" class="hidden">
+            <div class="setup-row">
+              <span class="setup-label">随机职业</span>
+              <input type="checkbox" id="online-random-jobs">
+            </div>
+          </div>
           <button id="room-create" class="primary">开房</button>
         </div>
         <div class="online-panel">
@@ -156,6 +169,17 @@
       <h2 id="cover-title">轮到 …</h2>
       <p>请把屏幕交给这位玩家，准备好后再翻开手牌。</p>
       <button id="cover-open" class="primary">我准备好了</button>
+    </div>
+  </div>
+
+  <div id="review" class="overlay hidden">
+    <div class="setup-card review-card">
+      <h2>赛后回顾</h2>
+      <div id="review-body" class="review-body"></div>
+      <div class="action-row">
+        <button id="review-save" class="ghost">保存记录</button>
+        <button id="review-close" class="ghost">关闭</button>
+      </div>
     </div>
   </div>
 

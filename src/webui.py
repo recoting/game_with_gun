@@ -9,6 +9,7 @@
 
 import json
 import os
+import random
 import secrets
 import socket
 import sys
@@ -25,6 +26,7 @@ from codex import codex_payload, save_story
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
+JOB_CHOICES = [j for j in JOB_NAMES if j != JOB_NONE]
 BGM_DIR = os.path.join(WEB, "bgm")
 BGM_CONFIG_PATH = os.path.join(BGM_DIR, "config.json")
 AUDIO_EXTS = {".mp3", ".ogg", ".wav", ".m4a", ".aac", ".flac", ".webm"}
@@ -49,6 +51,7 @@ DEFERRED_PROPHETS = set()
 SERVER_PORT = 8765
 LOCAL_MODE = "basic"
 LOCAL_JOBS = []
+LOCAL_JOBS2 = []
 
 # ---------- 联机房间 ----------
 ROOM = {
@@ -58,6 +61,7 @@ ROOM = {
     "pending": {},
     "mode": "basic",
     "jobs": [],
+    "jobs2": [],
     "prophet_seat": None,
 }
 
@@ -105,13 +109,20 @@ def first_alive_human_local():
     return None
 
 
-def new_local_room(ai_count, total, mode="basic", jobs=None):
-    global GAME, SEAT_TYPES, PENDING, CHOOSER, DEFERRED_PROPHETS, LOCAL_MODE, LOCAL_JOBS
+def new_local_room(ai_count, total, mode="basic", jobs=None, jobs2=None,
+                   random_jobs=False):
+    global GAME, SEAT_TYPES, PENDING, CHOOSER, DEFERRED_PROPHETS, LOCAL_MODE, LOCAL_JOBS, LOCAL_JOBS2
     total = max(MIN_PLAYERS, min(MAX_PLAYERS, int(total)))
     ai_count = max(0, min(total - 1, int(ai_count)))
-    if jobs is None:
+    if random_jobs:
+        jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
+        jobs2 = [JOB_NONE] * total
+    elif jobs is None:
         jobs = [JOB_NONE] * total
+    if jobs2 is None:
+        jobs2 = [JOB_NONE] * total
     jobs = [int(j) for j in jobs[:total]] + [JOB_NONE] * (total - len(jobs))
+    jobs2 = [int(j) for j in jobs2[:total]] + [JOB_NONE] * (total - len(jobs2))
     names = ["你"]
     types = ["human"]
     for i in range(1, total):
@@ -121,10 +132,11 @@ def new_local_room(ai_count, total, mode="basic", jobs=None):
         else:
             names.append(f"玩家{i}")
             types.append("human")
-    GAME = GameState(names, jobs=jobs, mode=mode)
+    GAME = GameState(names, jobs=jobs, jobs2=jobs2, mode=mode)
     SEAT_TYPES = types
     LOCAL_MODE = mode
     LOCAL_JOBS = jobs
+    LOCAL_JOBS2 = jobs2
     PENDING = {}
     DEFERRED_PROPHETS = set()
     CHOOSER = first_alive_human_local()
@@ -174,6 +186,7 @@ def local_payload():
         "mode": "local",
         "game_mode": LOCAL_MODE,
         "jobs": LOCAL_JOBS,
+        "jobs2": LOCAL_JOBS2,
         "state": GAME.to_dict() if GAME is not None else None,
         "gestures": GESTURES,
         "seat_types": SEAT_TYPES,
@@ -316,14 +329,21 @@ def _seat_dict(typ, name):
     return {"type": "remote", "name": "等待加入", "token": None, "joined": False}
 
 
-def room_create(host_name, total, seat_specs, mode="basic", jobs=None):
+def room_create(host_name, total, seat_specs, mode="basic", jobs=None,
+                jobs2=None, random_jobs=False):
     ROOM["status"] = "lobby"
     ROOM["game"] = None
     ROOM["pending"] = {}
-    if jobs is None:
+    if random_jobs:
+        jobs = [random.choice(JOB_CHOICES) for _ in range(total)]
+        jobs2 = [JOB_NONE] * total
+    elif jobs is None:
         jobs = [JOB_NONE] * total
+    if jobs2 is None:
+        jobs2 = [JOB_NONE] * total
     ROOM["mode"] = mode
     ROOM["jobs"] = [int(j) for j in jobs[:total]] + [JOB_NONE] * (total - len(jobs))
+    ROOM["jobs2"] = [int(j) for j in jobs2[:total]] + [JOB_NONE] * (total - len(jobs2))
     seats = [_seat_dict("host", host_name)]
     for i, typ in enumerate(seat_specs):
         seat_index = i + 1
@@ -363,6 +383,7 @@ def room_payload(seat):
         "status": ROOM["status"],
         "game_mode": ROOM["mode"],
         "jobs": ROOM["jobs"],
+        "jobs2": ROOM.get("jobs2", []),
         "seat": seat,
         "seat_types": [s["type"] for s in ROOM["seats"]],
         "seat_names": [s["name"] for s in ROOM["seats"]],
@@ -399,7 +420,8 @@ def room_start():
             s["name"] = f"电脑{i}"
             s["joined"] = True
     names = [s["name"] for s in ROOM["seats"]]
-    ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
+    ROOM["game"] = GameState(names, jobs=ROOM["jobs"],
+                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     ROOM["prophet_seat"] = None
@@ -410,7 +432,8 @@ def room_rematch():
     if ROOM["status"] != "over":
         return {"error": "现在不能再来一局。"}
     names = [s["name"] for s in ROOM["seats"]]
-    ROOM["game"] = GameState(names, jobs=ROOM["jobs"], mode=ROOM["mode"])
+    ROOM["game"] = GameState(names, jobs=ROOM["jobs"],
+                             jobs2=ROOM.get("jobs2", []), mode=ROOM["mode"])
     ROOM["status"] = "playing"
     ROOM["pending"] = {}
     ROOM["prophet_seat"] = None
@@ -614,7 +637,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._read_body()
                 new_local_room(body.get("ai_count", 2), body.get("total", 3),
                                mode=body.get("mode", "basic"),
-                               jobs=body.get("jobs"))
+                               jobs=body.get("jobs"),
+                               jobs2=body.get("jobs2"),
+                               random_jobs=bool(body.get("random_jobs")))
                 self._send_json(local_payload())
             elif path == "/api/choose":
                 self._local_choose_http()
@@ -733,7 +758,9 @@ class Handler(BaseHTTPRequestHandler):
         host_name = (body.get("host_name") or "房主").strip()[:16] or "房主"
         mode = "occupation" if body.get("mode") == "occupation" else "basic"
         jobs = body.get("jobs") or [JOB_NONE] * total
-        room_create(host_name, total, seat_specs, mode=mode, jobs=jobs)
+        jobs2 = body.get("jobs2") or [JOB_NONE] * total
+        room_create(host_name, total, seat_specs, mode=mode, jobs=jobs, jobs2=jobs2,
+                    random_jobs=bool(body.get("random_jobs")))
         self._send_json({"seat": 0, "token": ROOM["seats"][0]["token"], **room_payload(0)})
 
     def _room_join_http(self):
