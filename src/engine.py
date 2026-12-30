@@ -482,10 +482,10 @@ def _apply_ginseng(state, log, *op_lists):
                 f"【{op.name}】对人参果操作成功，+2 弹"
                 f"（对 {state.players[target].name} 第 {counts[target]} 次）。")
             if counts[target] >= 3:
-                op.alive = False
-                log.append(
-                    f"【{op.name}】累计对 {state.players[target].name} "
-                    f"操作成功 3 次，反噬即死。")
+                _lose_life(op, log,
+                           f"累计对 {state.players[target].name} 操作成功 3 次，反噬")
+                if op.alive:
+                    counts[target] = 0
 
 
 def resolve_turn(state, moves):
@@ -576,8 +576,7 @@ def resolve_turn(state, moves):
     for rec in recs:
         p = state.players[rec.player]
         if rec.status == "explosion":
-            p.alive = False
-            log.append(f"【{p.name}】{rec.reason}，炸膛立死！")
+            _lose_life(p, log, f"炸膛（{rec.reason}）")
         elif rec.status == "air":
             log.append(f"【{p.name}】{rec.reason}，该张视为空气。")
         else:
@@ -716,8 +715,9 @@ def resolve_turn(state, moves):
                 _lose_life(t, log, "被枪命中")
     for p in state.players:
         if p.alive and has_job(p, GLUTTONY) and p.gluttony_absorbed >= 9:
-            p.alive = False
-            log.append(f"【{p.name}】暴食吸收达到 9 颗，自爆身亡。")
+            _lose_life(p, log, "暴食吸收达到 9 颗，自爆")
+            if p.alive:
+                p.gluttony_absorbed = 0
 
     # 阶段⑦：死者手势作废（已射出的枪除外）
     for rec in recs:

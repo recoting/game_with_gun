@@ -344,5 +344,46 @@ class DualJobTests(unittest.TestCase):
         self.assertEqual(g.players[0].bullets, 4)
 
 
+class LivesTests(unittest.TestCase):
+    def test_gun_hit_costs_life(self):
+        g = GameState(["甲", "乙", "丙"], mode="basic", start_lives=2)
+        g.players[0].bullets = 1
+        resolve_turn(g, {0: mv(0, GUN, target=1, bullets=1),
+                         1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertTrue(g.players[1].alive)
+        self.assertEqual(g.players[1].lives, 1)
+
+    def test_explosion_costs_life(self):
+        g = GameState(["甲", "乙", "丙"], mode="basic", start_lives=2)
+        resolve_turn(g, {0: mv(0, GUN, target=1, bullets=1),
+                         1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertTrue(g.players[0].alive)
+        self.assertEqual(g.players[0].lives, 1)
+
+    def test_gluttony_self_destruct_costs_life(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[GLUTTONY, JOB_NONE, JOB_NONE],
+                      mode="occupation", start_lives=2)
+        g.players[1].bullets = 5
+        g.players[2].bullets = 5
+        resolve_turn(g, {0: mv(0, SHIELD),
+                         1: mv(1, GUN, target=0, bullets=5),
+                         2: mv(2, GUN, target=0, bullets=5)})
+        self.assertTrue(g.players[0].alive)
+        self.assertEqual(g.players[0].lives, 1)
+        self.assertEqual(g.players[0].gluttony_absorbed, 0)
+
+    def test_ginseng_recoil_costs_life(self):
+        g = GameState(["甲", "乙", "丙"],
+                      jobs=[JOB_NONE, GINSENG, JOB_NONE],
+                      mode="occupation", start_lives=2)
+        for _ in range(3):
+            resolve_turn(g, {0: mv(0, PUNCH, target=1),
+                             1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertTrue(g.players[0].alive)
+        self.assertEqual(g.players[0].lives, 1)
+        self.assertEqual(g.players[0].ginseng_counts[1], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
