@@ -58,7 +58,7 @@ JOB_NAMES = {
 }
 
 # 名人交换职业时，随职业一起转移的职业专属资源
-JOB_RESOURCE_FIELDS = ("extra", "void_clear_used", "gluttony_absorbed")
+JOB_RESOURCE_FIELDS = ("extra", "clear_used", "gluttony_absorbed")
 
 # 双枪可以双出的“单手手势”
 SINGLE_HAND = {GUN, LURE, PUNCH, INTIMIDATE, JOKER}
@@ -86,7 +86,7 @@ class Player:
     __slots__ = ("idx", "name", "alive", "bullets", "injury", "fear",
                  "debt", "sealed", "photo", "lures", "purify_mark",
                  "job", "extra", "greedy_streak", "arrogant_success",
-                 "rage", "void_clear_used", "gluttony_absorbed",
+                 "rage", "clear_used", "loan_used", "gluttony_absorbed",
                  "ginseng_count", "bullet_streak", "prophet_ready",
                  "prophet_active", "prev_gun")
 
@@ -107,7 +107,8 @@ class Player:
         self.greedy_streak = 0        # 贪婪连续出子弹次数
         self.arrogant_success = 0     # 傲慢勾引成功次数
         self.rage = False             # 暴怒状态（每回合只能出枪）
-        self.void_clear_used = 0      # 虚空已用清空次数
+        self.clear_used = 0           # 已用清空次数（普通 1 次，虚空 2 次）
+        self.loan_used = False        # 是否用过借贷（每人 1 次）
         self.gluttony_absorbed = 0    # 暴食累计吸收子弹数
         self.ginseng_count = 0        # 对人参果操作成功次数（按操作者记）
         self.bullet_streak = 0        # 先知连续亮子弹次数
@@ -134,7 +135,8 @@ class Player:
             "greedy_streak": self.greedy_streak,
             "arrogant_success": self.arrogant_success,
             "rage": self.rage,
-            "void_clear_used": self.void_clear_used,
+            "clear_used": self.clear_used,
+            "loan_used": self.loan_used,
             "gluttony_absorbed": self.gluttony_absorbed,
             "ginseng_count": self.ginseng_count,
             "prophet_ready": self.prophet_ready,
@@ -172,8 +174,6 @@ class GameState:
             jobs = [JOB_NONE] * len(names)
         self.players = [Player(i, n, int(j)) for i, (n, j) in enumerate(zip(names, jobs))]
         self.round = 1
-        self.loan_used = False
-        self.clear_used = False
         self.winner = None
         self.last_reveal = None
         self.last_log = []
@@ -187,8 +187,6 @@ class GameState:
             "round": self.round,
             "winner": self.winner,
             "players": [p.public() for p in self.players],
-            "loan_used": self.loan_used,
-            "clear_used": self.clear_used,
             "last_reveal": self.last_reveal,
             "last_log": self.last_log,
         }
@@ -276,16 +274,16 @@ def classify_card(state, pid, card, alive=None):
         if not (self_ok or _valid_target(state, pid, card.target, alive)):
             return "air", "没有合法目标"
         if g == CLEAR:
-            if p.job == VOID:
-                if p.void_clear_used >= 2:
+            limit = 2 if p.job == VOID else 1
+            if p.clear_used >= limit:
+                if p.job == VOID:
                     return "air", "虚空清空次数已用完"
-            elif state.clear_used:
-                return "air", "清空全局限 1 次"
+                return "air", "清空每人限 1 次"
         return "valid", ""
 
     if g == LOAN:
-        if state.loan_used:
-            return "air", "借贷全局限 1 次"
+        if p.loan_used:
+            return "air", "借贷每人限 1 次"
         return "valid", ""
 
     if g in (BULLET, SHIELD, PURIFY, JOKER):
@@ -543,12 +541,9 @@ def resolve_turn(state, moves):
                 if p.job != PHOTOGRAPHER:
                     p.bullets -= 1
             elif rec.card.gesture == LOAN:
-                state.loan_used = True
+                p.loan_used = True
             elif rec.card.gesture == CLEAR:
-                if p.job == VOID:
-                    p.void_clear_used += 1
-                else:
-                    state.clear_used = True
+                p.clear_used += 1
 
     # 阶段②·6：暴怒触发（连续两个回合都亮出「枪」）
     for p in state.players:

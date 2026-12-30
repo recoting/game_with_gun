@@ -82,7 +82,7 @@ class PurifyTests(unittest.TestCase):
         g = state(bullets=(0, 3, 0))
         resolve_turn(g, {0: mv(0, CLEAR, target=1), 1: mv(1, PURIFY), 2: mv(2, BULLET)})
         self.assertEqual(g.players[1].bullets, 3)
-        self.assertTrue(g.clear_used)
+        self.assertEqual(g.players[0].clear_used, 1)
 
     def test_purify_removes_seal(self):
         g = state(bullets=(0, 1, 0))
@@ -231,21 +231,38 @@ class SealPhotoLureJokerTests(unittest.TestCase):
 
 
 class LimitAndPriorityTests(unittest.TestCase):
-    def test_second_loan_is_air(self):
+    def test_each_player_can_loan_once(self):
         g = state()
         resolve_turn(g, {0: mv(0, LOAN), 1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertEqual(g.players[0].bullets, 2)
         resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, LOAN), 2: mv(2, BULLET)})
-        # 借贷全局限 1 次，乙第二次出视为空气
-        self.assertEqual(g.players[1].bullets, 1)
-        self.assertEqual(g.players[1].debt, 0)
+        # 借贷每人限 1 次：乙第一次使用合法
+        self.assertEqual(g.players[1].bullets, 3)
+        self.assertEqual(g.players[1].debt, 2)
 
-    def test_second_clear_is_air(self):
+    def test_same_player_second_loan_is_air(self):
+        g = state()
+        resolve_turn(g, {0: mv(0, LOAN), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[0].bullets, 2)
+        resolve_turn(g, {0: mv(0, LOAN), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        # 甲第二次借贷视为空气
+        self.assertEqual(g.players[0].bullets, 2)
+        self.assertEqual(g.players[0].debt, 2)
+
+    def test_each_player_can_clear_once(self):
         g = state(bullets=(0, 0, 2))
         resolve_turn(g, {0: mv(0, CLEAR, target=2), 1: mv(1, BULLET), 2: mv(2, BULLET)})
-        # 丙先摸弹到 3，再被清空到 0
         self.assertEqual(g.players[2].bullets, 0)
         resolve_turn(g, {0: mv(0, BULLET), 1: mv(1, CLEAR, target=2), 2: mv(2, BULLET)})
+        # 乙第一次清空也合法：丙摸到 1 后被清到 0
+        self.assertEqual(g.players[2].bullets, 0)
+
+    def test_same_player_second_clear_is_air(self):
+        g = state(bullets=(0, 0, 2))
+        resolve_turn(g, {0: mv(0, CLEAR, target=2), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        self.assertEqual(g.players[2].bullets, 0)
+        resolve_turn(g, {0: mv(0, CLEAR, target=2), 1: mv(1, BULLET), 2: mv(2, BULLET)})
+        # 甲第二次清空视为空气：丙摸到 1 后保留
         self.assertEqual(g.players[2].bullets, 1)
 
     def test_seal_is_reusable(self):

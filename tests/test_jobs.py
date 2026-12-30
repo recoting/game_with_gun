@@ -176,7 +176,7 @@ class VoidTests(unittest.TestCase):
         for _ in range(2):
             resolve_turn(g, {0: mv(0, CLEAR, target=2),
                              1: mv(1, BULLET), 2: mv(2, BULLET)})
-        self.assertEqual(g.players[0].void_clear_used, 2)
+        self.assertEqual(g.players[0].clear_used, 2)
         resolve_turn(g, {0: mv(0, CLEAR, target=2),
                          1: mv(1, BULLET), 2: mv(2, BULLET)})
         self.assertEqual(g.players[2].bullets, 1)

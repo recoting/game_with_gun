@@ -350,7 +350,7 @@ function renderPlayers() {
     if (p.prophet_ready) marks.push("先知待发");
     if (p.prophet_active) marks.push("先知发动");
     if (p.gluttony_absorbed) marks.push("吸收 " + p.gluttony_absorbed + "/9");
-    if (p.void_clear_used) marks.push("清空 " + p.void_clear_used + "/2");
+    if (p.clear_used) marks.push("清空 " + p.clear_used + "/" + (p.job === 9 ? 2 : 1));
     if (p.ginseng_count) marks.push("对参 " + p.ginseng_count + "/3");
     let kind = "真人";
     if (S.mode === "local") kind = S.seat_types[p.idx] === "ai" ? "电脑" : "真人";
